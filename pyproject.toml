@@ -1,0 +1,20 @@
+[project]
+name = "ollama-scan"
+version = "0.1.0"
+description = "Security scanner for self-hosted LLM infrastructure"
+authors = [
+    { name = "Lateef Minns", email = "hakeem.knuckles@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "requests>=2.34.2",
+    "rich>=15.0.0",
+    "typer>=0.29.3",
+]
+
+[project.scripts]
+ollama-scan = "ollama_scan.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.14,<0.14.0"]
+build-backend = "uv_build"
