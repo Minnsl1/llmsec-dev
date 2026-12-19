@@ -41,9 +41,9 @@ def _audit_tool_exposure(host: str) -> dict:
     """
     Heuristic: check if model info exposes tool schemas with high-risk capabilities.
     Real implementation: parse tool call schema from /api/show for running models.
+    Planned for v0.3.
     """
-    # TODO: implement tool schema extraction from running agent configs
-    return {"status": "stub", "detail": "Tool schema extraction not yet implemented"}
+    return {"status": "not_checked", "detail": "Full tool schema extraction planned for v0.3"}
 
 
 def run(host: str, verbose: bool = False) -> dict:
@@ -65,18 +65,18 @@ def run(host: str, verbose: bool = False) -> dict:
     )
     table.add_row(
         "Tool Permissions",
-        "[yellow]STUB[/yellow]",
-        "Full tool audit in Phase 1.1",
+        "[yellow]NOT CHECKED[/yellow]",
+        "Full tool schema extraction planned for v0.3",
     )
     table.add_row(
         "Inter-agent Trust",
-        "[yellow]STUB[/yellow]",
-        "Inter-agent message validation check in Phase 1.1",
+        "[yellow]NOT CHECKED[/yellow]",
+        "Inter-agent message validation planned for v0.3",
     )
     table.add_row(
         "Injection Surface",
-        "[yellow]STUB[/yellow]",
-        "External content ingestion check in Phase 1.1",
+        "[yellow]NOT CHECKED[/yellow]",
+        "External content ingestion check planned for v0.3",
     )
 
     console.print(table)

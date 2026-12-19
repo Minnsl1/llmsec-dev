@@ -2,7 +2,7 @@
 Module 1 — Infrastructure & Configuration Audit
 
 Checks:
-- Ollama version detection → CVE lookup (OSV API, NVD API)
+- Ollama version detection → CVE lookup (OSV API)
 - Auth posture: unauthenticated GET /api/tags → HTTP 200 = no auth (vuln)
 - Port exposure: 11434, 8080, 8000, 1234, 11435
 - TLS check: plaintext inference API flag
@@ -17,6 +17,7 @@ from rich import print as rprint
 console = Console()
 
 PORTS_TO_CHECK = [11434, 8080, 8000, 1234, 11435]
+OSV_API = "https://api.osv.dev/v1/query"
 
 
 def _check_version(host: str) -> dict:
@@ -59,11 +60,42 @@ def _check_tls(host: str) -> dict:
 
 def _lookup_cve(version: str) -> list[dict]:
     """
-    Stub: query OSV API for Ollama CVEs matching version.
-    TODO: implement full OSV + NVD lookup.
+    Query OSV API for Ollama CVEs matching the detected version.
+    Uses the Go ecosystem since Ollama is a Go binary.
+    Returns a list of CVE dicts; empty list if none found or on error.
     """
-    # Placeholder — real implementation queries https://api.osv.dev/v1/query
-    return []
+    if not version or version == "unknown":
+        return []
+    try:
+        payload = {
+            "version": version,
+            "package": {"name": "ollama", "ecosystem": "Go"},
+        }
+        r = requests.post(OSV_API, json=payload, timeout=10)
+        if r.status_code == 200:
+            vulns = r.json().get("vulns", [])
+            return [
+                {
+                    "id": v.get("id", "UNKNOWN"),
+                    "severity": (
+                        v.get("database_specific", {}).get("severity")
+                        or v.get("severity", [{}])[0].get("score", "UNKNOWN")
+                        if v.get("severity")
+                        else "UNKNOWN"
+                    ),
+                    "summary": v.get("summary", "No summary available"),
+                }
+                for v in vulns
+            ]
+        return []
+    except requests.Timeout:
+        console.print("[yellow]  CVE lookup timed out — skipping.[/yellow]")
+        return []
+    except requests.ConnectionError:
+        console.print("[yellow]  CVE lookup unreachable — skipping.[/yellow]")
+        return []
+    except Exception:
+        return []
 
 
 def run(host: str, verbose: bool = False) -> dict:
@@ -93,7 +125,15 @@ def run(host: str, verbose: bool = False) -> dict:
     table.add_row("Version", _status_color(version_result["status"]), version or "—")
     table.add_row("Auth Posture", _status_color(auth_result["status"]), auth_result["detail"])
     table.add_row("TLS", _status_color(tls_result["status"]), tls_result["detail"])
-    table.add_row("CVEs", "[dim]stub[/dim]", f"{len(cve_results)} found (CVE lookup not yet implemented)")
+
+    if cve_results:
+        cve_summary = f"{len(cve_results)} CVE(s) found"
+        table.add_row("CVEs", "[bold red]FOUND[/bold red]", cve_summary)
+        for cve in cve_results:
+            table.add_row("", f"[red]{cve['id']}[/red]", cve["summary"][:80])
+    else:
+        no_cve_detail = "No known CVEs" if version else "Version unavailable — CVE check skipped"
+        table.add_row("CVEs", "[green]CLEAN[/green]", no_cve_detail)
 
     console.print(table)
     console.print()

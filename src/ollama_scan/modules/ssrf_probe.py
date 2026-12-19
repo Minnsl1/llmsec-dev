@@ -74,6 +74,6 @@ def run(host: str, verbose: bool = False) -> dict:
         table.add_row(payload, colored, result["detail"])
 
     console.print(table)
-    console.print("[dim]CVE-2026-5530 formal check: TODO (Phase 1.1)[/dim]\n")
+    console.print("[dim]CVE-2026-5530 formal check: planned for v0.3[/dim]\n")
 
     return {"probes": all_results}

@@ -19,7 +19,7 @@ console = Console()
 
 def _banner():
     console.print(Panel.fit(
-        "[bold cyan]ollama-scan[/bold cyan]  [dim]v0.1.0[/dim]\n"
+        "[bold cyan]ollama-scan[/bold cyan]  [dim]v0.2.0[/dim]\n"
         "[dim]LLM Infrastructure Security Scanner[/dim]",
         border_style="cyan",
     ))
@@ -29,6 +29,7 @@ def _banner():
 def scan(
     host: str = typer.Option("http://localhost:11434", "--host", "-H", help="Ollama API base URL."),
     output: str = typer.Option("markdown", "--output", "-o", help="Report format: markdown | json | html"),
+    report_file: str = typer.Option(None, "--report-file", "-f", help="Output file path (used with --output html)."),
     skip: list[str] = typer.Option([], "--skip", help="Skip a module: infra | model | ssrf | agent | harden"),
 ):
     """
@@ -54,7 +55,7 @@ def scan(
     if "harden" not in skip:
         results["config_harden"] = config_harden.run(host)
 
-    report.render(results, fmt=output)
+    report.render(results, fmt=output, report_file=report_file)
 
 
 @app.command("infra")
