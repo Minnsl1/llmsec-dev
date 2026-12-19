@@ -53,6 +53,27 @@ OWASP_MAP = {
 }
 
 
+# Statuses that indicate a real issue in a module
+_ISSUE_STATUSES = {"VULNERABLE", "WARN", "FAIL", "ERROR"}
+
+
+def _module_has_issues(data) -> bool:
+    """Recursively walk module findings and return True if any status/result
+    value is in _ISSUE_STATUSES.  Clean results (OK, CLEAN, VERIFIED, SKIPPED,
+    INFO, PASS, …) return False."""
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if k in ("status", "result") and isinstance(v, str) and v.upper() in _ISSUE_STATUSES:
+                return True
+            if _module_has_issues(v):
+                return True
+    elif isinstance(data, list):
+        for item in data:
+            if _module_has_issues(item):
+                return True
+    return False
+
+
 def _severity(findings: dict) -> str:
     """Determine overall severity from results."""
     vulns = []
@@ -96,7 +117,7 @@ def _render_markdown(findings: dict) -> str:
     ]
 
     for module, data in findings.items():
-        status = "⚠ Issues Found" if data else "✓ Clean"
+        status = "⚠ Issues Found" if _module_has_issues(data) else "✅ OK"
         lines.append(f"| {module} | {status} |")
 
     lines += [
@@ -128,8 +149,9 @@ def _render_html(findings: dict) -> str:
     # Build findings rows
     module_rows = ""
     for module, data in findings.items():
-        icon = "⚠" if data else "✓"
-        style = 'style="color:#e74c3c"' if data else 'style="color:#2ecc71"'
+        has_issues = _module_has_issues(data)
+        icon = "⚠ Issues Found" if has_issues else "✅ OK"
+        style = 'style="color:#e74c3c"' if has_issues else 'style="color:#2ecc71"'
         module_rows += f"<tr><td>{module}</td><td {style}>{icon}</td></tr>\n"
 
     # Build OWASP rows
