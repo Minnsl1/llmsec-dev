@@ -19,7 +19,7 @@ console = Console()
 
 def _banner():
     console.print(Panel.fit(
-        "[bold cyan]ollama-scan[/bold cyan]  [dim]v0.2.0[/dim]\n"
+        "[bold cyan]ollama-scan[/bold cyan]  [dim]v0.3.0[/dim]\n"
         "[dim]LLM Infrastructure Security Scanner[/dim]",
         border_style="cyan",
     ))

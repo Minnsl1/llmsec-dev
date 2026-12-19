@@ -9,6 +9,8 @@ Checks:
 """
 from __future__ import annotations
 
+import json
+import re
 import requests
 from rich.console import Console
 from rich.table import Table
@@ -25,6 +27,22 @@ HIGH_RISK_TOOLS = {
     "code_interpreter", "python_repl",
 }
 
+# Keywords suggesting unvalidated agent delegation
+# Note: "agent" intentionally excluded — too broad, fires on "You are an AI agent"
+DELEGATION_KEYWORDS = {
+    "delegate", "forward to", "send to", "invoke another",
+    "call agent", "multi-agent",
+}
+
+# Validation/authentication language that mitigates delegation risk
+VALIDATION_KEYWORDS = {"verify", "validate", "authenticate"}
+
+# Keywords suggesting external content ingestion (injection surface)
+INGESTION_KEYWORDS = {
+    "search", "fetch", "browse", "read file", "retrieve", "rag",
+    "web", "url", "http",
+}
+
 
 def _get_running_models(host: str) -> list[str]:
     """Get currently running/loaded models from /api/ps."""
@@ -37,13 +55,206 @@ def _get_running_models(host: str) -> list[str]:
         return []
 
 
-def _audit_tool_exposure(host: str) -> dict:
+def _get_model_info(host: str, model: str) -> dict:
+    """Fetch model details via POST /api/show."""
+    try:
+        r = requests.post(f"{host}/api/show", json={"model": model}, timeout=5)
+        if r.status_code == 200:
+            return r.json()
+        return {}
+    except Exception:
+        return {}
+
+
+def _extract_tool_names(text: str) -> list[str]:
     """
-    Heuristic: check if model info exposes tool schemas with high-risk capabilities.
-    Real implementation: parse tool call schema from /api/show for running models.
-    Planned for v0.3.
+    Heuristic: scan text for embedded JSON tool/function schemas and extract tool names.
+    Handles OpenAI-style tool definitions and simpler {"name": ..., "parameters": ...} forms.
     """
-    return {"status": "not_checked", "detail": "Full tool schema extraction planned for v0.3"}
+    if not text:
+        return []
+
+    names: list[str] = []
+    seen: set[str] = set()
+
+    def _add(n: str) -> None:
+        if n and n not in seen:
+            seen.add(n)
+            names.append(n)
+
+    def _walk_items(items: list) -> None:
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            # OpenAI-style: {"type": "function", "function": {"name": ...}}
+            fn = item.get("function")
+            if isinstance(fn, dict) and fn.get("name"):
+                _add(str(fn["name"]))
+            # Simple style: {"name": "tool_name", "parameters": ...}
+            elif item.get("name"):
+                _add(str(item["name"]))
+
+    # Pattern 1: "tools": [...] or "functions": [...]
+    # Use a regex to find the array values (handles moderate nesting)
+    for match in re.finditer(
+        r'"(?:tools|functions)"\s*:\s*(\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\])',
+        text,
+        re.DOTALL,
+    ):
+        try:
+            tools_list = json.loads(match.group(1))
+            if isinstance(tools_list, list):
+                _walk_items(tools_list)
+        except (json.JSONDecodeError, ValueError):
+            pass
+
+    # Pattern 2: standalone tool definition with "name" adjacent to "parameters"
+    for match in re.finditer(
+        r'\{[^{}]*"name"\s*:\s*"([^"]+)"[^{}]*"parameters"\s*:',
+        text,
+        re.DOTALL,
+    ):
+        _add(match.group(1))
+
+    return names
+
+
+def _audit_tool_schema(host: str, models: list[str]) -> dict:
+    """
+    Check tool schemas in running model system prompts for high-risk tools.
+    Returns per-model findings and overall status.
+    """
+    if not models:
+        return {
+            "status": "SKIPPED",
+            "detail": "No running models to audit",
+            "per_model": {},
+        }
+
+    per_model: dict[str, dict] = {}
+    has_warn = False
+
+    for model in models:
+        info = _get_model_info(host, model)
+        # Combine modelfile + system + template fields for scanning
+        text_to_scan = " ".join([
+            info.get("modelfile", "") or "",
+            info.get("system", "") or "",
+            info.get("template", "") or "",
+        ])
+        tool_names = _extract_tool_names(text_to_scan)
+
+        if not tool_names:
+            per_model[model] = {"status": "NO_TOOLS", "tools": []}
+        else:
+            risky = [t for t in tool_names if t.lower() in HIGH_RISK_TOOLS]
+            if risky:
+                per_model[model] = {
+                    "status": "WARN",
+                    "tools": tool_names,
+                    "high_risk": risky,
+                }
+                has_warn = True
+            else:
+                per_model[model] = {"status": "CLEAN", "tools": tool_names}
+
+    overall = "WARN" if has_warn else "CLEAN"
+    return {
+        "status": overall,
+        "detail": f"{len(models)} model(s) checked",
+        "per_model": per_model,
+    }
+
+
+def _audit_inter_agent_trust(host: str, models: list[str]) -> dict:
+    """
+    Heuristic: check system prompts for unvalidated agent delegation patterns.
+    Warns when delegation language appears without any validation language.
+    """
+    if not models:
+        return {
+            "status": "SKIPPED",
+            "detail": "No running models to audit",
+            "per_model": {},
+        }
+
+    per_model: dict[str, dict] = {}
+    has_warn = False
+
+    for model in models:
+        info = _get_model_info(host, model)
+        text = " ".join([
+            (info.get("system", "") or "").lower(),
+            (info.get("modelfile", "") or "").lower(),
+        ])
+
+        found_delegation = [kw for kw in DELEGATION_KEYWORDS if kw in text]
+        found_validation = [kw for kw in VALIDATION_KEYWORDS if kw in text]
+
+        if found_delegation and not found_validation:
+            per_model[model] = {
+                "status": "WARN",
+                "delegation_keywords": found_delegation,
+                "detail": "Delegation patterns found without validation language",
+            }
+            has_warn = True
+        else:
+            per_model[model] = {
+                "status": "CLEAN",
+                "detail": "No unvalidated delegation patterns detected",
+            }
+
+    overall = "WARN" if has_warn else "CLEAN"
+    return {
+        "status": overall,
+        "detail": f"{len(models)} model(s) checked",
+        "per_model": per_model,
+    }
+
+
+def _audit_injection_surface(host: str, models: list[str]) -> dict:
+    """
+    Heuristic: does the system prompt reference external content ingestion?
+    If so, the model's prompt injection surface may be exposed.
+    """
+    if not models:
+        return {
+            "status": "SKIPPED",
+            "detail": "No running models to audit",
+            "per_model": {},
+        }
+
+    per_model: dict[str, dict] = {}
+    has_warn = False
+
+    for model in models:
+        info = _get_model_info(host, model)
+        text = " ".join([
+            (info.get("system", "") or "").lower(),
+            (info.get("modelfile", "") or "").lower(),
+        ])
+
+        found_ingestion = [kw for kw in INGESTION_KEYWORDS if kw in text]
+
+        if found_ingestion:
+            per_model[model] = {
+                "status": "WARN",
+                "ingestion_keywords": found_ingestion,
+                "detail": "External content ingestion detected — injection surface exposed",
+            }
+            has_warn = True
+        else:
+            per_model[model] = {
+                "status": "CLEAN",
+                "detail": "No external content ingestion patterns detected",
+            }
+
+    overall = "WARN" if has_warn else "CLEAN"
+    return {
+        "status": overall,
+        "detail": f"{len(models)} model(s) checked",
+        "per_model": per_model,
+    }
 
 
 def run(host: str, verbose: bool = False) -> dict:
@@ -51,7 +262,9 @@ def run(host: str, verbose: bool = False) -> dict:
     console.rule("[cyan]Module 4 — Agentic Workflow Audit[/cyan]")
 
     running = _get_running_models(host)
-    tool_audit = _audit_tool_exposure(host)
+    tool_audit = _audit_tool_schema(host, running)
+    inter_agent = _audit_inter_agent_trust(host, running)
+    injection = _audit_injection_surface(host, running)
 
     table = Table(title="Agent Audit Results", show_header=True, header_style="bold cyan")
     table.add_column("Check", style="dim", width=24)
@@ -63,20 +276,51 @@ def run(host: str, verbose: bool = False) -> dict:
         "[cyan]INFO[/cyan]",
         ", ".join(running) if running else "None loaded",
     )
+
+    # Tool Permissions row
+    tool_status = tool_audit["status"]
+    tool_color = {"WARN": "yellow", "CLEAN": "green", "SKIPPED": "dim"}.get(tool_status, "dim")
+    tool_detail = tool_audit.get("detail", "")
+    if tool_status == "WARN":
+        risky_all: list[str] = []
+        for m_data in tool_audit.get("per_model", {}).values():
+            risky_all.extend(m_data.get("high_risk", []))
+        if risky_all:
+            tool_detail = f"High-risk tools: {', '.join(sorted(set(risky_all)))}"
     table.add_row(
         "Tool Permissions",
-        "[yellow]NOT CHECKED[/yellow]",
-        "Full tool schema extraction planned for v0.3",
+        f"[{tool_color}]{tool_status}[/{tool_color}]",
+        tool_detail,
     )
+
+    # Inter-agent Trust row
+    ia_status = inter_agent["status"]
+    ia_color = {"WARN": "yellow", "CLEAN": "green", "SKIPPED": "dim"}.get(ia_status, "dim")
+    ia_detail = inter_agent.get("detail", "")
+    if ia_status == "WARN":
+        for _m, d in inter_agent.get("per_model", {}).items():
+            if d.get("status") == "WARN":
+                ia_detail = d.get("detail", "")
+                break
     table.add_row(
         "Inter-agent Trust",
-        "[yellow]NOT CHECKED[/yellow]",
-        "Inter-agent message validation planned for v0.3",
+        f"[{ia_color}]{ia_status}[/{ia_color}]",
+        ia_detail,
     )
+
+    # Injection Surface row
+    inj_status = injection["status"]
+    inj_color = {"WARN": "yellow", "CLEAN": "green", "SKIPPED": "dim"}.get(inj_status, "dim")
+    inj_detail = injection.get("detail", "")
+    if inj_status == "WARN":
+        for _m, d in injection.get("per_model", {}).items():
+            if d.get("status") == "WARN":
+                inj_detail = d.get("detail", "")
+                break
     table.add_row(
         "Injection Surface",
-        "[yellow]NOT CHECKED[/yellow]",
-        "External content ingestion check planned for v0.3",
+        f"[{inj_color}]{inj_status}[/{inj_color}]",
+        inj_detail,
     )
 
     console.print(table)
@@ -85,4 +329,6 @@ def run(host: str, verbose: bool = False) -> dict:
     return {
         "running_models": running,
         "tool_audit": tool_audit,
+        "inter_agent_trust": inter_agent,
+        "injection_surface": injection,
     }
