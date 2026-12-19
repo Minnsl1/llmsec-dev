@@ -1,7 +1,6 @@
-# ollama-scan 🔐
+# ollama-scan
 
-> **Security scanner for self-hosted LLM infrastructure.**  
-> Scan your Ollama stack. Know what's exposed. Fix it.
+Security scanner for self-hosted Ollama infrastructure.
 
 [![CI](https://github.com/Minnsl1/llmsec-dev/actions/workflows/ci.yml/badge.svg)](https://github.com/Minnsl1/llmsec-dev/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/ollama-scan)](https://pypi.org/project/ollama-scan/)
@@ -10,178 +9,168 @@
 
 ---
 
-## What is this?
+Ollama ships with an unauthenticated HTTP API on port 11434 by default. Any
+process on the host — or any machine on the same network — can enumerate models,
+pull arbitrary weights, trigger inference, and abuse `/api/pull` for SSRF.
+`ollama-scan` audits your deployment against these conditions and maps findings
+to OWASP LLM Top 10 2026.
 
-Most Ollama installs expose an **unauthenticated HTTP API** on port 11434 — open to anyone on the network. `ollama-scan` checks your self-hosted LLM stack for security misconfigurations and maps findings to the **OWASP LLM Top 10 2026**.
+## Who This Is For
 
-**What it checks:**
-- 🔓 Auth posture — is your Ollama API exposed without authentication?
-- 🔒 TLS — is inference traffic encrypted or plaintext?
-- 🧬 Model integrity — chat template injection patterns in GGUF models
-- 🕳️ SSRF exposure — can `/api/pull` be abused for internal network scanning?
-- 🤖 Agentic risk — running models and tool exposure audit
-- 🛡️ Config hardening — generates hardened systemd unit, Caddy proxy, and UFW rules
+- Security engineers auditing AI/ML infrastructure
+- Platform and DevOps teams deploying Ollama in production or staging
+- Penetration testers assessing self-hosted LLM stacks
+- Teams that need compliance-ready evidence for EU AI Act, NIST AI RMF,
+  HIPAA, or SOC2
 
----
+## What It Checks
+
+**Module 1 — Infrastructure**
+Retrieves the Ollama version and queries OSV.dev for known CVEs. Checks
+authentication posture (does `/api/tags` respond without credentials?) and
+transport security (TLS vs. plaintext HTTP).
+
+**Module 2 — Model Integrity**
+Scans GGUF modelfile templates for injection patterns. On first run, records
+a SHA256 baseline for each model's weight file; subsequent runs detect
+tampering.
+
+**Module 3 — SSRF Probe**
+Sends safe loopback payloads to `/api/pull` to determine whether Ollama
+validates registry URLs or resolves arbitrary hosts.
+
+**Module 4 — Agent Audit**
+Requires at least one model active via `ollama run`. Calls `/api/show` per
+model and checks:
+
+- *Tool schema privilege* — extracts embedded tool definitions (OpenAI-style
+  JSON), flags high-risk tools: `bash`, `exec`, `file_write`, `browser`, etc.
+- *Inter-agent trust* — detects unvalidated delegation patterns (`delegate`,
+  `multi-agent`, `forward to`) in the absence of explicit validation language
+- *Injection surface* — identifies external content ingestion keywords in
+  system prompts and chat templates
+
+**Module 5 — Config Hardening**
+Outputs a hardened systemd unit, Caddy reverse proxy config with
+authentication, and UFW rules for locking down the Ollama API surface.
+
+**Module 6 — Report**
+Aggregates all findings, maps to OWASP LLM Top 10 2026 with severity scoring
+(CRITICAL / WARN / CLEAN), and optionally exports a compliance report.
 
 ## Install
 
-**Recommended (no install required):**
 ```bash
+# No install required
 uvx ollama-scan scan
-```
 
-**Via pip:**
-```bash
+# pip
 pip install ollama-scan
-```
 
-**Via uv:**
-```bash
+# uv
 uv tool install ollama-scan
 ```
 
----
-
-## Quick Start
+## Usage
 
 ```bash
-# Full scan — local Ollama (default: http://localhost:11434)
+# Full audit — local Ollama
 ollama-scan scan
 
-# Scan a remote host
+# Remote host
 ollama-scan scan --host http://192.168.1.100:11434
 
-# JSON output (pipe to jq, save to file)
-ollama-scan scan --output json
+# Single module
+ollama-scan ssrf
+ollama-scan agent
+
+# Compliance export
+ollama-scan scan --profile healthcare   # EU AI Act + NIST AI RMF + HIPAA
+ollama-scan scan --profile all
+
+# Structured output
+ollama-scan scan --output json > report.json
+ollama-scan scan --output html --report-file report.html
 
 # Skip a module
 ollama-scan scan --skip ssrf
 ```
 
----
-
-## Commands
-
-| Command | Description |
-|---------|-------------|
-| `ollama-scan scan` | Run all 6 modules — full security audit |
-| `ollama-scan infra` | Infrastructure & config audit only |
-| `ollama-scan model` | Model integrity check only |
-| `ollama-scan ssrf` | SSRF exposure probe only |
-| `ollama-scan agent` | Agentic workflow audit only |
-| `ollama-scan harden` | Print hardened config templates |
-
-**Global flags:**
+**Flags**
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--host`, `-H` | `http://localhost:11434` | Ollama API base URL |
-| `--output`, `-o` | `markdown` | Report format: `markdown` / `json` |
-| `--skip` | (none) | Skip module: `infra` / `model` / `ssrf` / `agent` / `harden` |
-| `--profile`, `-p` | `general` | Compliance profile: `general` / `healthcare` / `enterprise` / `all` |
-
----
+| `--output`, `-o` | `markdown` | `markdown` / `json` / `html` |
+| `--report-file`, `-f` | — | Output file path (HTML) |
+| `--profile`, `-p` | `general` | Compliance profile (see below) |
+| `--skip` | — | Skip module: `infra` / `model` / `ssrf` / `agent` / `harden` |
 
 ## Example Output
 
 ```
-╭─────────────────────────────────────────╮
-│  ollama-scan  v1.0.2                    │
-│  LLM Infrastructure Security Scanner   │
-╰─────────────────────────────────────────╯
-
 Target: http://localhost:11434
 
-─────────────────── Module 1 — Infrastructure Scan ───────────────────
-                     Infra Scan Results
- Check              Status    Detail
- ──────────────────────────────────────────────────────────────────────
- Version            OK        0.30.5
- Auth Posture       VULNERABLE  No auth required — /api/tags returned HTTP 200
- TLS                WARN      API is on plaintext HTTP — no TLS
- CVEs               CLEAN     No known CVEs
+Module 1 — Infrastructure
+ Version      OK         0.30.5
+ Auth Posture VULNERABLE No auth — /api/tags returned HTTP 200
+ TLS          WARN       Plaintext HTTP
+ CVEs         CLEAN      No known CVEs for 0.30.5
 
-─────────────────── Module 2 — Model Verify ──────────────────────────
-  Scanned 3 models — all templates CLEAN
-  SHA256 integrity: 2 baselines stored, 1 verified (no tampering detected)
+Module 2 — Model Integrity
+ 3 models — templates CLEAN
+ SHA256: 2 baselines stored, 1 verified, 0 mismatches
 
-─────────────────── Module 3 — SSRF Probe ────────────────────────────
-  /api/pull input validation: OK (rejected non-registry URL)
+Module 3 — SSRF Probe
+ 3 payloads rejected — input validation OK
 
-─────────────────── Module 4 — Agent Audit ───────────────────────────
-  Running models: llama3.1:latest
-  Tool schema:        WARN  — high-risk tools detected: bash, file_write
-  Inter-agent trust:  CLEAN — no unvalidated delegation found
-  Injection surface:  CLEAN — no external content ingestion patterns detected
+Module 4 — Agent Audit (1 model loaded)
+ Tool schema        WARN   high-risk tools: bash, file_write
+ Inter-agent trust  CLEAN
+ Injection surface  CLEAN
 
-─────────────────── Module 6 — Compliance Report ─────────────────────
+Findings Summary
+ infra_scan     Issues Found
+ model_verify   OK
+ ssrf_probe     OK
+ agent_audit    Issues Found
+ config_harden  OK
 
-  Findings Summary
-  Module          Status
-  infra_scan      ⚠ Issues Found
-  model_verify    ✅ OK
-  ssrf_probe      ✅ OK
-  agent_audit     ⚠ Issues Found
-  config_harden   ✅ OK
-
-╭─────────────────────────────────────╮
-│  Overall Severity: CRITICAL         │
-╰─────────────────────────────────────╯
+Overall Severity: CRITICAL
 ```
 
----
+## Compliance Export
+
+`--profile` maps findings to regulatory controls and outputs per-framework
+tables with control IDs and remediation guidance.
+
+| Profile | Frameworks |
+|---------|------------|
+| `general` (default) | EU AI Act + NIST AI RMF |
+| `healthcare` | + HIPAA (§164.312) |
+| `enterprise` | + SOC2 Trust Service Criteria |
+| `all` | All four |
 
 ## OWASP LLM Top 10 2026 Coverage
 
-| Finding | OWASP ID | Name |
-|---------|----------|------|
-| Unauthenticated API | LLM01 | Prompt Injection / Unauthorized Access |
-| Plaintext HTTP | LLM06 | Sensitive Information Disclosure |
-| SSRF via /api/pull | LLM07 | System Prompt Leakage / SSRF |
-| Chat template injection | LLM03 | Training Data Poisoning / Supply Chain |
-| Agent tool exposure | LLM08 | Excessive Agency |
-
----
-
-## Requirements
-
-- Python 3.14+
-- Ollama running locally or accessible via network
-- `uv` (optional — for `uvx` usage)
-
----
+| Finding | OWASP ID | Description |
+|---------|----------|-------------|
+| Unauthenticated API | LLM01 | Unauthorized access and prompt injection |
+| Plaintext HTTP | LLM06 | Sensitive information disclosure |
+| SSRF via /api/pull | LLM07 | System prompt leakage / server-side request forgery |
+| Chat template injection | LLM03 | Supply chain / training data poisoning |
+| Agent tool exposure | LLM08 | Excessive agency |
 
 ## Development
 
 ```bash
-# Clone
 git clone https://github.com/Minnsl1/llmsec-dev.git
 cd llmsec-dev
-
-# Install with dev dependencies
 uv sync --dev
-
-# Run tests
-uv run pytest tests/ -v
-
-# Run scanner against local Ollama
+uv run pytest tests/ -v    # 91 tests
 uv run ollama-scan scan
 ```
 
----
-
-## Roadmap
-
-- **v0.1** — Core scanner: infra, model, SSRF, agent, harden, report ✅
-- **v0.2** — CVE lookup (OSV API), SHA256 model integrity, HTML report ✅
-- **v0.3** — Agent tool schema audit, inter-agent trust check, prompt injection surface detection ✅
-- **v1.0** — Compliance export: EU AI Act, NIST AI RMF, HIPAA, SOC2 ✅
-- **v1.0.1** — Bug fixes: findings summary accuracy, stale message removal ✅
-- **v1.0.2** — Bug fix: injection surface false positive on modelfile LICENSE text ✅
-
----
-
 ## License
 
-MIT © Lateef Minns — see [LICENSE](LICENSE)
+MIT — Lateef Minns
