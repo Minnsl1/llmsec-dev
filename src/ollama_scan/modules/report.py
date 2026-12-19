@@ -15,6 +15,11 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
+from ollama_scan.modules.compliance_export import (
+    run_compliance_export,
+    render_compliance_markdown,
+    render_compliance_json,
+)
 
 console = Console()
 
@@ -213,21 +218,77 @@ def _render_html(findings: dict) -> str:
     return html
 
 
-def render(findings: dict, fmt: str = "markdown", report_file: str | None = None) -> None:
+def _extract_compliance_findings(findings: dict) -> dict:
+    """Extract a flat {finding_key: status} dict from raw module findings."""
+    flat: dict[str, str] = {}
+
+    # auth_posture — from infra_scan
+    auth_status = findings.get("infra_scan", {}).get("auth", {}).get("status", "")
+    if auth_status:
+        flat["auth_posture"] = auth_status.upper()
+
+    # tls — from infra_scan
+    tls_status = findings.get("infra_scan", {}).get("tls", {}).get("status", "")
+    if tls_status:
+        flat["tls"] = tls_status.upper()
+
+    # ssrf — from ssrf_probe: any VULNERABLE probe → VULNERABLE, else PASS
+    probes = findings.get("ssrf_probe", {}).get("probes", [])
+    if probes:
+        ssrf_hit = any(p.get("result", "").upper() == "VULNERABLE" for p in probes)
+        flat["ssrf"] = "VULNERABLE" if ssrf_hit else "PASS"
+
+    # template_injection — from model_verify: non-empty findings list → WARN
+    mv_findings = findings.get("model_verify", {}).get("findings", [])
+    if isinstance(mv_findings, list):
+        flat["template_injection"] = "WARN" if mv_findings else "PASS"
+
+    # tool_schema / inter_agent_trust / injection_surface — from agent_audit
+    agent = findings.get("agent_audit", {})
+    if agent:
+        tool_status = agent.get("tool_audit", {}).get("status", "")
+        if tool_status:
+            flat["tool_schema"] = tool_status.upper()
+
+        ia_status = agent.get("inter_agent_trust", {}).get("status", "")
+        if ia_status:
+            flat["inter_agent_trust"] = ia_status.upper()
+
+        inj_status = agent.get("injection_surface", {}).get("status", "")
+        if inj_status:
+            flat["injection_surface"] = inj_status.upper()
+
+    return flat
+
+
+def render(findings: dict, fmt: str = "markdown", report_file: str | None = None, profile: str | None = None) -> None:
     """Render and print the final report."""
     console.rule("[cyan]Module 6 — Compliance Report[/cyan]")
 
+    # Build compliance section if a profile is provided
+    compliance_result: dict = {}
+    if profile:
+        flat_findings = _extract_compliance_findings(findings)
+        compliance_result = run_compliance_export(flat_findings, profile=profile)
+
     if fmt == "json":
-        console.print_json(json.dumps(findings, indent=2, default=str))
+        output_data = dict(findings)
+        if compliance_result:
+            output_data["compliance"] = render_compliance_json(compliance_result)
+        console.print_json(json.dumps(output_data, indent=2, default=str))
     elif fmt == "html":
         html_content = _render_html(findings)
         out_path = Path(report_file) if report_file else Path("ollama-scan-report.html")
         out_path.write_text(html_content, encoding="utf-8")
         console.print(f"[green]HTML report saved to:[/green] {out_path.resolve()}")
+        if compliance_result:
+            console.print(render_compliance_markdown(compliance_result))
     else:
         # Default: Markdown
         md = _render_markdown(findings)
         console.print(md)
+        if compliance_result:
+            console.print(render_compliance_markdown(compliance_result))
 
     sev = _severity(findings)
     color = {"CRITICAL": "red", "HIGH": "orange1", "MEDIUM": "yellow", "LOW": "green"}.get(sev, "white")

@@ -5,6 +5,68 @@
 
 ---
 
+## 2026-12-19 — v0.3.0 Published
+
+**Status:** ✅ v0.3.0 live on PyPI
+
+### What was done
+
+**Module 4 — Agent Tool Schema Audit (full implementation)**
+- `_audit_tool_schema` — calls `/api/show` per running model, parses embedded OpenAI-style tool schemas via regex + `json.loads`, flags high-risk tool names (`bash`, `exec`, `file_write`, `browser`, etc.)
+- `_audit_inter_agent_trust` — scans system + modelfile text for delegation keywords (`delegate`, `multi-agent`, `forward to`, `call agent`, etc.) without validation guards → `WARN`
+- `_audit_injection_surface` — detects external content ingestion keywords (`search`, `fetch`, `rag`, `http`, `url`, `browse`) → `WARN`
+- All three checks return `SKIPPED` (not `NOT CHECKED`) when no models are loaded
+
+**Edge case fix**
+- Removed bare `"agent"` from `DELEGATION_KEYWORDS` — was false-positiving on `"You are an AI agent"` in nearly every default system prompt. Specific phrases (`call agent`, `multi-agent`) already covered the real signal.
+
+**Tests: 54 passing** (was 37, +17 new module 4 tests) in 0.44s
+
+**Version bumped:** `agent_audit.py`, `__init__.py`, `pyproject.toml`, `cli.py` → `0.3.0`
+
+**CI:** Green ✅ — push + tag `v0.3.0` on SHA-1 repo
+
+**PyPI:** Published `ollama-scan 0.3.0` via twine
+
+### Environment
+- OS: Windows NT 10.0 x64 (MinnsWorkstation)
+- Python: 3.14.6 | uv: 0.13.14 | pytest: 9.2.0
+
+---
+
+## 2026-12-18 — v0.2.0 Published
+
+**Status:** ✅ v0.2.0 live on PyPI
+
+### What was done
+
+**CI root cause fix**
+- Repo was SHA-256 hashed (GitHub Actions incompatible). Migrated to SHA-1, force-pushed. CI went green ✅
+
+**Module 1 — CVE lookup**
+- Implemented `_check_cves()` — queries OSV.dev API with Ollama version string
+- Returns list of CVE IDs + severities; maps to OWASP LLM01
+
+**Module 2 — SHA256 model integrity**
+- Implemented `_check_integrity()` — hashes model weights file at first run, stores baseline in `~/.ollama-scan/model-baselines.json`
+- Subsequent runs compare against baseline; flags tamper detection on mismatch
+
+**Module 6 — HTML report**
+- Added HTML output format (`--report-file report.html`)
+- Styled table output with severity color-coding
+
+**Tests: 37 passing** (was 22, +15 new tests) in 0.38s
+
+**Version bumped:** `0.2.0` across all files
+
+**PyPI:** Published `ollama-scan 0.2.0` via twine
+
+### Environment
+- OS: Windows NT 10.0 x64 (MinnsWorkstation)
+- Python: 3.14.6 | uv: 0.13.14 | pytest: 9.2.0
+
+---
+
 ## 2026-12-18 — Phase 1 Completion
 
 **Status:** ✅ Phase 1 MVP Build complete (PyPI registration pending)

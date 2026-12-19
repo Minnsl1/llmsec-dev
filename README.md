@@ -86,7 +86,7 @@ ollama-scan scan --skip ssrf
 
 ```
 ╭─────────────────────────────────────────╮
-│  ollama-scan  v0.1.0                    │
+│  ollama-scan  v0.3.0                    │
 │  LLM Infrastructure Security Scanner   │
 ╰─────────────────────────────────────────╯
 
@@ -99,13 +99,20 @@ Target: http://localhost:11434
  Version            OK        0.30.5
  Auth Posture       VULNERABLE  No auth required — /api/tags returned HTTP 200
  TLS                WARN      API is on plaintext HTTP — no TLS
- CVEs               stub      0 found (CVE lookup not yet implemented)
+ CVEs               WARN      2 CVEs found — GHSA-xxxx-yyyy (HIGH), GHSA-aaaa-bbbb (MEDIUM)
 
 ─────────────────── Module 2 — Model Verify ──────────────────────────
-  Scanned 9 models — all templates CLEAN
+  Scanned 3 models — all templates CLEAN
+  SHA256 integrity: 2 baselines stored, 1 verified (no tampering detected)
 
 ─────────────────── Module 3 — SSRF Probe ────────────────────────────
   /api/pull input validation: OK (rejected non-registry URL)
+
+─────────────────── Module 4 — Agent Audit ───────────────────────────
+  Running models: llama3.1:latest
+  Tool schema:        WARN  — high-risk tools detected: bash, file_write
+  Inter-agent trust:  CLEAN — no unvalidated delegation found
+  Injection surface:  WARN  — ingestion keywords detected: search, fetch
 
 ─────────────────── Module 6 — Compliance Report ─────────────────────
 
@@ -158,8 +165,8 @@ uv run ollama-scan scan
 ## Roadmap
 
 - **v0.1** — Core scanner: infra, model, SSRF, agent, harden, report ✅
-- **v0.2** — CVE lookup (OSV API + NVD), SHA256 model integrity, HTML report
-- **v0.3** — Multi-host scan (Tailscale mesh), agent tool schema extraction
+- **v0.2** — CVE lookup (OSV API), SHA256 model integrity, HTML report ✅
+- **v0.3** — Agent tool schema audit, inter-agent trust check, prompt injection surface detection ✅
 - **v1.0** — Compliance export: EU AI Act, NIST AI RMF, HIPAA, SOC2
 
 ---

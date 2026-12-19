@@ -1,0 +1,466 @@
+"""
+Module 7 — Compliance Export
+
+Maps scan findings to regulatory framework controls.
+Supported profiles and frameworks:
+  general     → EU AI Act + NIST AI RMF  (default)
+  healthcare  → EU AI Act + NIST AI RMF + HIPAA
+  enterprise  → EU AI Act + NIST AI RMF + SOC2
+  all         → EU AI Act + NIST AI RMF + HIPAA + SOC2
+"""
+from __future__ import annotations
+
+# ---------------------------------------------------------------------------
+# Framework control mappings
+# Structure: {framework: {finding_key: {control_id, description, remediation}}}
+# ---------------------------------------------------------------------------
+
+FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
+    "EU AI Act": {
+        "auth_posture": {
+            "control_id": "Art. 13",
+            "description": (
+                "Transparency and provision of information to users — "
+                "unauthenticated API access undermines user transparency and accountability."
+            ),
+            "remediation": (
+                "Enable Ollama authentication via OLLAMA_API_KEYS env var "
+                "or place a reverse proxy with auth in front of Ollama."
+            ),
+        },
+        "tls": {
+            "control_id": "Art. 15",
+            "description": (
+                "Accuracy, robustness, and cybersecurity — "
+                "unencrypted communications expose AI system data in transit."
+            ),
+            "remediation": (
+                "Terminate TLS at a reverse proxy (nginx/caddy) in front of Ollama; "
+                "enforce HTTPS-only connections."
+            ),
+        },
+        "ssrf": {
+            "control_id": "Art. 15",
+            "description": (
+                "Accuracy, robustness, and cybersecurity — "
+                "SSRF allows internal network abuse and data exfiltration via the AI system."
+            ),
+            "remediation": (
+                "Restrict Ollama network egress; block /api/pull from untrusted callers "
+                "via firewall rules or authentication middleware."
+            ),
+        },
+        "template_injection": {
+            "control_id": "Art. 10",
+            "description": (
+                "Data and data governance — "
+                "injected chat templates can corrupt training or inference data integrity."
+            ),
+            "remediation": (
+                "Validate model files and chat templates before deployment; "
+                "restrict who can push/pull models to the registry."
+            ),
+        },
+        "tool_schema": {
+            "control_id": "Art. 14",
+            "description": (
+                "Human oversight — "
+                "overly broad tool schemas reduce human control over AI actions and blast radius."
+            ),
+            "remediation": (
+                "Scope tool schemas to minimum required permissions; "
+                "conduct security review before every deployment."
+            ),
+        },
+        "inter_agent_trust": {
+            "control_id": "Art. 14",
+            "description": (
+                "Human oversight — "
+                "implicit trust between agents bypasses human oversight mechanisms."
+            ),
+            "remediation": (
+                "Implement per-agent authentication tokens and "
+                "log all inter-agent calls for auditing."
+            ),
+        },
+        "injection_surface": {
+            "control_id": "Art. 13",
+            "description": (
+                "Transparency — "
+                "a large injection surface reduces trust in AI outputs and complicates auditing."
+            ),
+            "remediation": (
+                "Sanitize all user-supplied inputs before they reach the model context window; "
+                "implement prompt injection detection."
+            ),
+        },
+    },
+
+    "NIST AI RMF": {
+        "auth_posture": {
+            "control_id": "GV-1.1",
+            "description": (
+                "Govern: Policies and processes for AI risk are established — "
+                "unauthenticated access is an unmitigated governance gap."
+            ),
+            "remediation": (
+                "Define and enforce a formal access-control policy for all AI API endpoints; "
+                "document the policy in your AI risk register."
+            ),
+        },
+        "tls": {
+            "control_id": "MS-2.5",
+            "description": (
+                "Manage: AI system risks are addressed — "
+                "plaintext transport is an unmitigated data-in-transit risk."
+            ),
+            "remediation": (
+                "Enable TLS 1.2+ on all AI API endpoints; "
+                "document remediation in the risk treatment plan."
+            ),
+        },
+        "ssrf": {
+            "control_id": "MS-2.6",
+            "description": (
+                "Manage: Identified risks are prioritised — "
+                "SSRF is a high-priority, exploitable risk requiring urgent treatment."
+            ),
+            "remediation": (
+                "Patch SSRF vectors by restricting model pull endpoints to "
+                "authenticated admin users; apply network segmentation."
+            ),
+        },
+        "template_injection": {
+            "control_id": "MP-2.3",
+            "description": (
+                "Map: AI risk is mapped to context — "
+                "template injection is a supply-chain/data-integrity risk requiring contextual mapping."
+            ),
+            "remediation": (
+                "Verify model provenance; check chat template integrity before deployment; "
+                "include in AI supply-chain risk assessment."
+            ),
+        },
+        "tool_schema": {
+            "control_id": "GV-6.2",
+            "description": (
+                "Govern: Accountability mechanisms — "
+                "overly permissive tool schemas lack accountability boundaries."
+            ),
+            "remediation": (
+                "Implement least-privilege tool schemas with explicit allow-lists; "
+                "tie schemas to documented accountability roles."
+            ),
+        },
+        "inter_agent_trust": {
+            "control_id": "GV-6.2",
+            "description": (
+                "Govern: Accountability mechanisms — "
+                "implicit agent trust breaks accountability chains across system boundaries."
+            ),
+            "remediation": (
+                "Require explicit trust grants and maintain audit trails "
+                "between all agent interactions."
+            ),
+        },
+        "injection_surface": {
+            "control_id": "MP-2.3",
+            "description": (
+                "Map: AI risk is mapped to context — "
+                "broad injection surface is a mapped risk requiring active mitigation."
+            ),
+            "remediation": (
+                "Define and enforce an input sanitisation boundary; "
+                "include injection risk in AI context documentation."
+            ),
+        },
+    },
+
+    "HIPAA": {
+        "auth_posture": {
+            "control_id": "§164.312(d)",
+            "description": (
+                "Person or Entity Authentication — "
+                "PHI-adjacent AI systems must verify user identity before granting access."
+            ),
+            "remediation": (
+                "Implement strong authentication (MFA) for all endpoints that could process PHI; "
+                "enforce session timeouts."
+            ),
+        },
+        "tls": {
+            "control_id": "§164.312(e)(1)",
+            "description": (
+                "Transmission Security — "
+                "ePHI transmitted in cleartext violates the HIPAA transmission security standard."
+            ),
+            "remediation": (
+                "Enforce TLS 1.2+ for all data in transit; "
+                "disable plaintext HTTP and legacy cipher suites."
+            ),
+        },
+        "ssrf": {
+            "control_id": "§164.312(a)(1)",
+            "description": (
+                "Access Control — "
+                "SSRF can enable unauthorized access to PHI systems via the AI infrastructure."
+            ),
+            "remediation": (
+                "Segment PHI systems from AI infrastructure; "
+                "block SSRF attack vectors with network controls and input validation."
+            ),
+        },
+        "template_injection": {
+            "control_id": "§164.312(a)(2)",
+            "description": (
+                "Audit Controls — "
+                "injected templates can disable or spoof audit logging of PHI access events."
+            ),
+            "remediation": (
+                "Validate model templates and verify audit log integrity; "
+                "include template review in HIPAA audit procedures."
+            ),
+        },
+        "tool_schema": {
+            "control_id": "§164.312(a)(1)",
+            "description": (
+                "Access Control — "
+                "overly broad tool schemas may grant AI access to PHI beyond minimum necessary."
+            ),
+            "remediation": (
+                "Apply the minimum necessary principle to all AI tool schemas; "
+                "review schemas as part of HIPAA access control review."
+            ),
+        },
+        "inter_agent_trust": {
+            "control_id": "§164.312(a)(1)",
+            "description": (
+                "Access Control — "
+                "implicit inter-agent trust can propagate unauthorized PHI access laterally."
+            ),
+            "remediation": (
+                "Authenticate and authorize every agent-to-agent request; "
+                "log all PHI access patterns across agent boundaries."
+            ),
+        },
+        "injection_surface": {
+            "control_id": "§164.312(b)",
+            "description": (
+                "Audit Controls — "
+                "a large injection surface makes it harder to audit AI access to PHI."
+            ),
+            "remediation": (
+                "Reduce injection surface by sanitising inputs; "
+                "log and alert on anomalous prompts near PHI-processing pipelines."
+            ),
+        },
+    },
+
+    "SOC2": {
+        "auth_posture": {
+            "control_id": "CC6.1",
+            "description": (
+                "Logical and Physical Access Controls — "
+                "unauthenticated access to AI endpoints violates CC6.1 access control criteria."
+            ),
+            "remediation": (
+                "Implement role-based access control and enforce least-privilege "
+                "for all AI API endpoints."
+            ),
+        },
+        "tls": {
+            "control_id": "CC6.7",
+            "description": (
+                "Transmission and Disposal — "
+                "data in transit without encryption fails CC6.7 transmission security criteria."
+            ),
+            "remediation": (
+                "Enable TLS on all API endpoints; configure HSTS; "
+                "document encryption standards in SOC2 controls documentation."
+            ),
+        },
+        "ssrf": {
+            "control_id": "CC7.1",
+            "description": (
+                "System Operations — "
+                "SSRF represents an exploitable system operation vulnerability under CC7.1."
+            ),
+            "remediation": (
+                "Harden network egress controls; restrict which endpoints can initiate "
+                "outbound connections; document in system operations runbook."
+            ),
+        },
+        "template_injection": {
+            "control_id": "CC8.1",
+            "description": (
+                "Change Management — "
+                "injected templates represent an uncontrolled change to AI system behavior."
+            ),
+            "remediation": (
+                "Establish a change management process for all model updates "
+                "including mandatory chat template review."
+            ),
+        },
+        "tool_schema": {
+            "control_id": "CC6.3",
+            "description": (
+                "Role-Based Access — "
+                "over-permissioned tool schemas violate role-based access control principles."
+            ),
+            "remediation": (
+                "Define tool access roles; ensure schemas match assigned role scope; "
+                "review access on a periodic SOC2 cadence."
+            ),
+        },
+        "inter_agent_trust": {
+            "control_id": "CC6.3",
+            "description": (
+                "Role-Based Access — "
+                "implicit agent trust bypasses role-based access control between system components."
+            ),
+            "remediation": (
+                "Assign explicit roles to agents; enforce role-based trust relationships "
+                "and log all cross-agent access."
+            ),
+        },
+        "injection_surface": {
+            "control_id": "CC7.2",
+            "description": (
+                "Threat and Vulnerability Management — "
+                "a large injection surface constitutes a managed vulnerability under CC7.2."
+            ),
+            "remediation": (
+                "Scan AI inputs for injection attempts; implement automated detection; "
+                "track injection surface as a vulnerability in your SOC2 risk register."
+            ),
+        },
+    },
+}
+
+# ---------------------------------------------------------------------------
+# Profile definitions — map profile name → list of frameworks to include
+# ---------------------------------------------------------------------------
+
+PROFILES: dict[str, list[str]] = {
+    "general": ["EU AI Act", "NIST AI RMF"],
+    "healthcare": ["EU AI Act", "NIST AI RMF", "HIPAA"],
+    "enterprise": ["EU AI Act", "NIST AI RMF", "SOC2"],
+    "all": ["EU AI Act", "NIST AI RMF", "HIPAA", "SOC2"],
+}
+
+# Statuses that trigger a compliance hit
+TRIGGER_STATUSES: frozenset[str] = frozenset({"VULNERABLE", "WARN", "FAIL", "ERROR"})
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+
+def run_compliance_export(findings: dict, profile: str = "general") -> dict:
+    """
+    Map flat findings dict to compliance framework controls.
+
+    Args:
+        findings: Flat dict ``{finding_key: status_string}``
+                  e.g. ``{"auth_posture": "VULNERABLE", "tls": "WARN", ...}``
+                  Only findings whose status is in TRIGGER_STATUSES produce hits.
+        profile:  One of ``"general"``, ``"healthcare"``, ``"enterprise"``, ``"all"``.
+
+    Returns:
+        ``{framework_name: [{"finding", "status", "control_id", "description", "remediation"}]}``
+    """
+    profile_key = profile.lower()
+    if profile_key not in PROFILES:
+        raise ValueError(
+            f"Unknown profile '{profile}'. Valid profiles: {list(PROFILES.keys())}"
+        )
+
+    frameworks = PROFILES[profile_key]
+    result: dict[str, list[dict]] = {}
+
+    for framework in frameworks:
+        fw_map = FRAMEWORK_MAPS.get(framework, {})
+        hits: list[dict] = []
+        for finding_key, status in findings.items():
+            if str(status).upper() not in TRIGGER_STATUSES:
+                continue
+            if finding_key in fw_map:
+                ctrl = fw_map[finding_key]
+                hits.append(
+                    {
+                        "finding": finding_key,
+                        "status": str(status).upper(),
+                        "control_id": ctrl["control_id"],
+                        "description": ctrl["description"],
+                        "remediation": ctrl["remediation"],
+                    }
+                )
+        result[framework] = hits
+
+    return result
+
+
+def render_compliance_markdown(result: dict) -> str:
+    """
+    Format compliance export result as a Markdown section with per-framework tables.
+
+    Args:
+        result: Return value of :func:`run_compliance_export`.
+
+    Returns:
+        Multi-line Markdown string.
+    """
+    if not result:
+        return ""
+
+    lines = [
+        "## Compliance Framework Mapping",
+        "",
+    ]
+
+    for framework, hits in result.items():
+        lines.append(f"### {framework}")
+        lines.append("")
+
+        if not hits:
+            lines.append("_No triggered controls for this profile._")
+            lines.append("")
+            continue
+
+        lines.append("| Finding | Status | Control ID | Description |")
+        lines.append("|---------|--------|------------|-------------|")
+        for h in hits:
+            desc = h["description"]
+            desc_short = (desc[:78] + "…") if len(desc) > 80 else desc
+            lines.append(
+                f"| `{h['finding']}` | {h['status']} | {h['control_id']} | {desc_short} |"
+            )
+        lines.append("")
+
+        lines.append("**Remediations:**")
+        lines.append("")
+        for h in hits:
+            lines.append(
+                f"- **{h['control_id']}** (`{h['finding']}`): {h['remediation']}"
+            )
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def render_compliance_json(result: dict) -> dict:
+    """
+    Return a structured dict for JSON output embedding.
+
+    Args:
+        result: Return value of :func:`run_compliance_export`.
+
+    Returns:
+        Dict with ``compliance_mapping``, ``framework_count``, ``total_hits``.
+    """
+    return {
+        "compliance_mapping": result,
+        "framework_count": len(result),
+        "total_hits": sum(len(hits) for hits in result.values()),
+    }
