@@ -1,6 +1,6 @@
 [project]
 name = "ollama-scan"
-version = "1.0.1"
+version = "1.0.2"
 description = "Security scanner for self-hosted LLM infrastructure"
 authors = [
     { name = "llmsec contributors" }

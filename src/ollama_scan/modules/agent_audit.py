@@ -185,7 +185,7 @@ def _audit_inter_agent_trust(host: str, models: list[str]) -> dict:
         info = _get_model_info(host, model)
         text = " ".join([
             (info.get("system", "") or "").lower(),
-            (info.get("modelfile", "") or "").lower(),
+            (info.get("template", "") or "").lower(),
         ])
 
         found_delegation = [kw for kw in DELEGATION_KEYWORDS if kw in text]
@@ -231,7 +231,7 @@ def _audit_injection_surface(host: str, models: list[str]) -> dict:
         info = _get_model_info(host, model)
         text = " ".join([
             (info.get("system", "") or "").lower(),
-            (info.get("modelfile", "") or "").lower(),
+            (info.get("template", "") or "").lower(),
         ])
 
         found_ingestion = [kw for kw in INGESTION_KEYWORDS if kw in text]
