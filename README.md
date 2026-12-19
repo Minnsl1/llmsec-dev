@@ -79,6 +79,7 @@ ollama-scan scan --skip ssrf
 | `--host`, `-H` | `http://localhost:11434` | Ollama API base URL |
 | `--output`, `-o` | `markdown` | Report format: `markdown` / `json` |
 | `--skip` | (none) | Skip module: `infra` / `model` / `ssrf` / `agent` / `harden` |
+| `--profile`, `-p` | `general` | Compliance profile: `general` / `healthcare` / `enterprise` / `all` |
 
 ---
 
@@ -86,7 +87,7 @@ ollama-scan scan --skip ssrf
 
 ```
 ╭─────────────────────────────────────────╮
-│  ollama-scan  v0.3.0                    │
+│  ollama-scan  v1.0.2                    │
 │  LLM Infrastructure Security Scanner   │
 ╰─────────────────────────────────────────╯
 
@@ -99,7 +100,7 @@ Target: http://localhost:11434
  Version            OK        0.30.5
  Auth Posture       VULNERABLE  No auth required — /api/tags returned HTTP 200
  TLS                WARN      API is on plaintext HTTP — no TLS
- CVEs               WARN      2 CVEs found — GHSA-xxxx-yyyy (HIGH), GHSA-aaaa-bbbb (MEDIUM)
+ CVEs               CLEAN     No known CVEs
 
 ─────────────────── Module 2 — Model Verify ──────────────────────────
   Scanned 3 models — all templates CLEAN
@@ -112,9 +113,17 @@ Target: http://localhost:11434
   Running models: llama3.1:latest
   Tool schema:        WARN  — high-risk tools detected: bash, file_write
   Inter-agent trust:  CLEAN — no unvalidated delegation found
-  Injection surface:  WARN  — ingestion keywords detected: search, fetch
+  Injection surface:  CLEAN — no external content ingestion patterns detected
 
 ─────────────────── Module 6 — Compliance Report ─────────────────────
+
+  Findings Summary
+  Module          Status
+  infra_scan      ⚠ Issues Found
+  model_verify    ✅ OK
+  ssrf_probe      ✅ OK
+  agent_audit     ⚠ Issues Found
+  config_harden   ✅ OK
 
 ╭─────────────────────────────────────╮
 │  Overall Severity: CRITICAL         │
@@ -168,6 +177,8 @@ uv run ollama-scan scan
 - **v0.2** — CVE lookup (OSV API), SHA256 model integrity, HTML report ✅
 - **v0.3** — Agent tool schema audit, inter-agent trust check, prompt injection surface detection ✅
 - **v1.0** — Compliance export: EU AI Act, NIST AI RMF, HIPAA, SOC2 ✅
+- **v1.0.1** — Bug fixes: findings summary accuracy, stale message removal ✅
+- **v1.0.2** — Bug fix: injection surface false positive on modelfile LICENSE text ✅
 
 ---
 
