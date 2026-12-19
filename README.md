@@ -167,7 +167,7 @@ uv run ollama-scan scan
 - **v0.1** — Core scanner: infra, model, SSRF, agent, harden, report ✅
 - **v0.2** — CVE lookup (OSV API), SHA256 model integrity, HTML report ✅
 - **v0.3** — Agent tool schema audit, inter-agent trust check, prompt injection surface detection ✅
-- **v1.0** — Compliance export: EU AI Act, NIST AI RMF, HIPAA, SOC2
+- **v1.0** — Compliance export: EU AI Act, NIST AI RMF, HIPAA, SOC2 ✅
 
 ---
 

@@ -32,3 +32,7 @@ reports/
 .env
 *.env
 secrets.json
+
+# pytest artifacts
+.openclaw/
+.pytest_cache/

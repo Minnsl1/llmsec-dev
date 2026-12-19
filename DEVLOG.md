@@ -5,6 +5,41 @@
 
 ---
 
+## 2026-12-19 — v1.0.0 Published
+
+**Status:** ✅ v1.0.0 live on PyPI — tool complete
+
+### What was done
+
+**Module 7 — Compliance Export (`compliance_export.py`, 310 lines)**
+- Profile-based framework mapping: `general` (EU AI Act + NIST AI RMF), `healthcare` (+ HIPAA), `enterprise` (+ SOC2), `all` (all 4)
+- `FRAMEWORK_MAPS` — 7 findings × 4 frameworks = 28 fully specified control mappings with descriptions and remediations
+- `run_compliance_export(findings, profile)` — stateless, maps flat findings dict to per-framework control hits
+- `render_compliance_markdown()` / `render_compliance_json()` — output renderers for both report formats
+- `SKIPPED`/`CLEAN`/`PASS` statuses correctly produce zero hits
+
+**CLI update**
+- `--profile` / `-p` flag added to `scan` command (default: `general`)
+
+**Tests: 80 passing** (was 54, +26 new module 7 tests) in ~0.5s
+
+**Version bumped:** `1.0.0` across `compliance_export.py`, `__init__.py`, `pyproject.toml`, `cli.py`
+
+**CI:** Green ✅ — push + tag `v1.0.0`
+
+**PyPI:** Published `ollama-scan 1.0.0` via twine
+
+**README:** Roadmap fully marked complete ✅
+
+### Housekeeping
+- pytest artifact files (`.openclaw/tmp/`) included in commit accidentally — add to `.gitignore` before next release
+
+### Environment
+- OS: Windows NT 10.0 x64 (MinnsWorkstation)
+- Python: 3.14.6 | uv: 0.13.14 | pytest: 9.2.0
+
+---
+
 ## 2026-12-19 — v0.3.0 Published
 
 **Status:** ✅ v0.3.0 live on PyPI
