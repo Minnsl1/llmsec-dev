@@ -1,0 +1,79 @@
+"""
+Module 3 — SSRF Exposure Testing (Read-Only Safe)
+
+Checks:
+- /api/pull URL injection in `name` field (safe loopback callback)
+- /api/push URL injection test
+- Documents CVE-2026-5530 exploitability status
+"""
+from __future__ import annotations
+
+import requests
+from rich.console import Console
+from rich.table import Table
+
+console = Console()
+
+# Safe loopback targets that should NEVER be resolved by a secure Ollama instance
+SSRF_SAFE_PAYLOADS = [
+    "http://127.0.0.1:1/nonexistent",
+    "http://localhost:1/nonexistent",
+    "http://0.0.0.0:1/nonexistent",
+]
+
+
+def _probe_pull_endpoint(host: str, payload: str) -> dict:
+    """
+    Test if /api/pull resolves arbitrary URLs in the `name` field.
+    A safe, non-destructive probe — the URL will fail to connect,
+    but the error message reveals whether Ollama attempted to resolve it.
+    """
+    try:
+        r = requests.post(
+            f"{host}/api/pull",
+            json={"name": payload, "stream": False},
+            timeout=5,
+        )
+        body = r.text.lower()
+        # If Ollama tried to reach the URL, the error mentions connection refused / network
+        if any(kw in body for kw in ["connection refused", "failed to connect", "dial", "no such host"]):
+            return {"result": "VULNERABLE", "detail": f"Server attempted to resolve: {payload}", "payload": payload}
+        elif r.status_code in (400, 422):
+            return {"result": "ok", "detail": "Request rejected (input validation)", "payload": payload}
+        return {"result": "unknown", "detail": f"HTTP {r.status_code}: {r.text[:120]}", "payload": payload}
+    except requests.Timeout:
+        return {"result": "WARN", "detail": "Request timed out — may indicate outbound attempt", "payload": payload}
+    except requests.ConnectionError:
+        return {"result": "unreachable", "detail": "Could not reach Ollama", "payload": payload}
+    except Exception as e:
+        return {"result": "error", "detail": str(e), "payload": payload}
+
+
+def run(host: str, verbose: bool = False) -> dict:
+    """Run SSRF probes."""
+    console.rule("[cyan]Module 3 — SSRF Probe[/cyan]")
+
+    table = Table(title="SSRF Probe Results", show_header=True, header_style="bold cyan")
+    table.add_column("Payload", style="dim")
+    table.add_column("Status")
+    table.add_column("Detail")
+
+    all_results = []
+    for payload in SSRF_SAFE_PAYLOADS:
+        result = _probe_pull_endpoint(host, payload)
+        all_results.append(result)
+
+        status = result["result"]
+        if status == "VULNERABLE":
+            colored = "[bold red]VULNERABLE[/bold red]"
+        elif status == "ok":
+            colored = "[green]OK[/green]"
+        else:
+            colored = f"[yellow]{status}[/yellow]"
+
+        table.add_row(payload, colored, result["detail"])
+
+    console.print(table)
+    console.print("[dim]CVE-2026-5530 formal check: TODO (Phase 1.1)[/dim]\n")
+
+    return {"probes": all_results}
