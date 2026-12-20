@@ -27,8 +27,10 @@ to OWASP LLM Top 10 2026.
 
 **Module 1 — Infrastructure**
 Retrieves the Ollama version and queries OSV.dev for known CVEs. Checks
-authentication posture (does `/api/tags` respond without credentials?) and
-transport security (TLS vs. plaintext HTTP).
+authentication posture (does `/api/tags` respond without credentials, and how
+far beyond loopback is the port reachable?) and transport security (TLS vs.
+plaintext HTTP, rated by target scope). A 401/403 is reported as a protected
+(*challenged*) endpoint, not an error.
 
 **Module 2 — Model Integrity**
 Scans GGUF modelfile templates for injection patterns. On first run, records
@@ -37,11 +39,12 @@ tampering.
 
 **Module 3 — SSRF Probe**
 Sends safe loopback payloads to `/api/pull` to determine whether Ollama
-validates registry URLs or resolves arbitrary hosts.
+validates registry URLs or resolves arbitrary hosts. Reported as **Not
+assessed** (never PASS) when the target challenges the request.
 
 **Module 4 — Agent Audit**
 Requires at least one model active via `ollama run`. Calls `/api/show` per
-model and checks:
+model and checks (reported as **Not assessed** if the target requires credentials):
 
 - *Tool schema privilege* — extracts embedded tool definitions (OpenAI-style
   JSON), flags high-risk tools: `bash`, `exec`, `file_write`, `browser`, etc.
@@ -51,12 +54,17 @@ model and checks:
   system prompts and chat templates
 
 **Module 5 — Config Hardening**
-Outputs a hardened systemd unit, Caddy reverse proxy config with
-authentication, and UFW rules for locking down the Ollama API surface.
+Reports the observed bind scope (an upper bound, not proof of external
+reachability) and outputs a hardened systemd unit, a Caddy bearer-auth reverse
+proxy config fronting a loopback-only Ollama (`127.0.0.1:11435`), UFW rules, and
+a Windows note.
 
 **Module 6 — Report**
 Aggregates all findings, maps to OWASP LLM Top 10 2026 with severity scoring
-(CRITICAL / WARN / CLEAN), and optionally exports a compliance report.
+(CRITICAL / HIGH / MEDIUM / LOW) with the reasons behind it, reports scan
+`coverage` (`full` / `partial`), and optionally exports a compliance report.
+Compliance output lists unassessed checks explicitly so an empty "triggered
+controls" list is never read as compliant.
 
 ## Install
 
@@ -172,6 +180,10 @@ Findings Summary
 Overall Severity: CRITICAL
 ```
 
+JSON output (`--output json`) also carries `overall_severity`, `reasons`,
+`coverage` / `coverage_reasons`, and a `scan` block (`target`, `credentials`:
+`supplied` | `none`). stdout is pure JSON; decoration goes to stderr.
+
 ## Compliance Export
 
 `--profile` maps findings to regulatory controls and outputs per-framework
@@ -183,6 +195,11 @@ tables with control IDs and remediation guidance.
 | `healthcare` | + HIPAA (§164.312) |
 | `enterprise` | + SOC2 Trust Service Criteria |
 | `all` | All four |
+
+Findings include `auth_posture`, `tls`, `ssrf`, `template_injection`, the agent
+checks, and `network_exposure` (reachable beyond loopback without verified access
+control; EU AI Act Art. 15, SOC2 CC6.6). A static bearer token at a proxy is
+single-factor and does not satisfy an MFA expectation (HIPAA note).
 
 ## OWASP LLM Top 10 2026 Coverage
 
@@ -200,7 +217,7 @@ tables with control IDs and remediation guidance.
 git clone https://github.com/Minnsl1/llmsec-dev.git
 cd llmsec-dev
 uv sync --dev
-uv run pytest tests/ -v    # 91 tests
+uv run pytest tests/ -v    # 201 tests
 uv run ollama-scan scan
 ```
 
