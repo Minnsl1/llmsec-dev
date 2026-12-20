@@ -16,6 +16,8 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 
+from ollama_scan.modules import target
+
 console = Console()
 
 OSV_API = "https://api.osv.dev/v1/query"
@@ -38,21 +40,30 @@ INJECTION_PATTERNS = [
 # ---------------------------------------------------------------------------
 
 
-def _list_local_models(host: str) -> list[dict]:
-    """Fetch locally available models from /api/tags."""
+def _fetch_models(host: str, headers: dict | None = None) -> tuple[list[dict], dict | None]:
+    """Fetch /api/tags. Returns (models, challenge_evidence); evidence is set on HTTP 401/403."""
     try:
-        r = requests.get(f"{host}/api/tags", timeout=5)
+        r = requests.get(f"{host}/api/tags", timeout=5, **target.req_kwargs(headers))
         if r.status_code == 200:
-            return r.json().get("models", [])
-        return []
+            return r.json().get("models", []), None
+        if target.is_challenged(r):
+            return [], target.challenge_evidence(r)
+        return [], None
     except Exception:
-        return []
+        return [], None
 
 
-def _get_model_info(host: str, model_name: str) -> dict | None:
+def _list_local_models(host: str, headers: dict | None = None) -> list[dict]:
+    """Fetch locally available models from /api/tags."""
+    return _fetch_models(host, headers)[0]
+
+
+def _get_model_info(host: str, model_name: str, headers: dict | None = None) -> dict | None:
     """Get model manifest/details from /api/show."""
     try:
-        r = requests.post(f"{host}/api/show", json={"model": model_name}, timeout=10)
+        r = requests.post(
+            f"{host}/api/show", json={"model": model_name}, timeout=10, **target.req_kwargs(headers)
+        )
         if r.status_code == 200:
             return r.json()
         return None
@@ -172,16 +183,31 @@ def _lookup_model_cve(model_name: str) -> list[dict]:
         return []
 
 
+def host_label(host: str) -> str:
+    return target.display_host(host)
+
+
 # ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
 
 
-def run(host: str, verbose: bool = False) -> dict:
+def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     """Run model-verify checks."""
     console.rule("[cyan]Module 2 — Model Integrity[/cyan]")
 
-    models = _list_local_models(host)
+    models, challenge = _fetch_models(host, headers)
+    if challenge:
+        console.print(
+            f"[yellow]Not assessed — {host_label(host)} requires credentials "
+            f"(HTTP {challenge['status_code']}); supply --bearer-token or --header.[/yellow]\n"
+        )
+        return {
+            "status": target.NOT_ASSESSED,
+            "reason": f"target challenged (HTTP {challenge['status_code']}) and no accepted credential",
+            "models": [], "findings": [], "sha256_results": [], "cve_results": [],
+            **{k: v for k, v in challenge.items() if k != "challenge"},
+        }
     if not models:
         console.print("[yellow]No models found or Ollama unreachable.[/yellow]\n")
         return {"models": [], "findings": [], "sha256_results": [], "cve_results": []}
@@ -203,7 +229,7 @@ def run(host: str, verbose: bool = False) -> dict:
 
     for model in models:
         name = model.get("name", "unknown")
-        info = _get_model_info(host, name)
+        info = _get_model_info(host, name, headers)
         template = info.get("template", "") if info else ""
         hits = _scan_chat_template(template) if template else []
 

@@ -94,7 +94,32 @@ ollama-scan scan --output html --report-file report.html
 
 # Skip a module
 ollama-scan scan --skip ssrf
+
+# Target behind a bearer-auth reverse proxy (e.g. Caddy in front of a loopback Ollama)
+export OLLAMA_SCAN_BEARER_TOKEN=...        # preferred: keeps the token out of shell history
+ollama-scan scan --host http://127.0.0.1:11434
+ollama-scan scan --header "X-Api-Key: ..."  # repeatable; any header your proxy checks
 ```
+
+Ollama itself has no API-key auth; `--bearer-token` / `--header` are credentials for a fronting
+reverse proxy. They are sent only to the target (never to OSV), never over cleartext `http://` to a
+non-loopback host unless `--allow-insecure-token`, with redirects disabled, and are never printed or
+written to reports (`Credentials: supplied` only). Without a credential, a protected target is
+reported as *challenged* and modules 2-4 show **Not assessed** (coverage `partial`) rather than a
+false all-clear.
+
+**Auth posture by scope**
+
+| Observation | Result |
+|-------------|--------|
+| Open, reachable beyond loopback | `VULNERABLE` — CRITICAL |
+| Open, loopback only | `INFO` (`unauthenticated_loopback_only`) — no severity; local processes can bypass any proxy |
+| Open, scope undeterminable | `WARN` — MEDIUM |
+| 401 / 403 | `ok` — protected endpoint (verified with a credential: `auth_enforced_verified`) |
+| No response | unreachable — exit 2 |
+
+Scope comes from TCP-connecting (no HTTP) to every non-loopback local address on the target port. It is
+an upper bound on the bind address, not proof of external reachability (a firewall may still block it).
 
 **Flags**
 
@@ -105,16 +130,24 @@ ollama-scan scan --skip ssrf
 | `--report-file`, `-f` | — | Output file path (HTML) |
 | `--profile`, `-p` | `general` | Compliance profile (see below) |
 | `--skip` | — | Skip module: `infra` / `model` / `ssrf` / `agent` / `harden` |
+| `--fail-on` | `high` | Exit 1 at/above `low` / `medium` / `high` / `critical`, or `never` |
+| `--header` | — | `"Name: value"` request header for a fronting proxy (repeatable) |
+| `--bearer-token` | `$OLLAMA_SCAN_BEARER_TOKEN` | Bearer token for a fronting proxy |
+| `--bearer-token-env` | — | Name of an env var holding the bearer token |
+| `--allow-insecure-token` | off | Permit a credential over `http://` to a non-loopback host |
+| `--require-full-coverage` | off | Exit 3 if any module was skipped or not assessed |
+
+**Exit codes:** `0` ok · `1` findings at/above `--fail-on` · `2` target unreachable · `3` partial coverage (only with `--require-full-coverage`).
 
 ## Example Output
 
 ```
-Target: http://localhost:11434
+Target: http://192.168.1.100:11434
 
 Module 1 — Infrastructure
  Version      OK         0.30.5
- Auth Posture VULNERABLE No auth — /api/tags returned HTTP 200
- TLS          WARN       Plaintext HTTP
+ Auth Posture VULNERABLE No auth — /api/tags returned HTTP 200 (reachable beyond loopback)
+ TLS          WARN       Plaintext HTTP to a non-loopback target
  CVEs         CLEAN      No known CVEs for 0.30.5
 
 Module 2 — Model Integrity

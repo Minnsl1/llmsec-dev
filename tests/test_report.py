@@ -20,10 +20,10 @@ from ollama_scan.modules.report import _render_markdown, _severity, _module_has_
 
 
 def test_severity_critical_on_vulnerable_auth():
-    """VULNERABLE auth posture → overall severity is CRITICAL."""
+    """VULNERABLE auth posture beyond loopback → overall severity is CRITICAL."""
     findings = {
         "infra_scan": {
-            "auth": {"status": "VULNERABLE"},
+            "auth": {"status": "VULNERABLE", "scope": "beyond_loopback"},
             "tls": {"status": "ok"},
         }
     }

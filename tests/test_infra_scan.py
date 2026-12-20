@@ -52,7 +52,7 @@ def test_check_auth_vulnerable():
     mock_resp = MagicMock()
     mock_resp.status_code = 200
     with patch("ollama_scan.modules.infra_scan.requests.get", return_value=mock_resp):
-        result = _check_auth("http://127.0.0.1:11434")
+        result = _check_auth("http://127.0.0.1:11434", scope="beyond_loopback")
     assert result["status"] == "VULNERABLE"
 
 
@@ -71,7 +71,7 @@ def test_check_auth_safe():
 
 
 def test_check_tls_warn():
-    """http:// host → status is 'WARN' (plaintext)."""
+    """http:// non-loopback host → status is 'WARN' (plaintext)."""
     result = _check_tls("http://my-server:11434")
     assert result["status"] == "WARN"
 

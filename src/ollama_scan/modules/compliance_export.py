@@ -17,6 +17,17 @@ from __future__ import annotations
 
 FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
     "EU AI Act": {
+        "network_exposure": {
+            "control_id": "Art. 15",
+            "description": (
+                "Accuracy, robustness, and cybersecurity — "
+                "an inference API reachable beyond the local host widens the attack surface."
+            ),
+            "remediation": (
+                "Bind Ollama to loopback on an internal port (OLLAMA_HOST=127.0.0.1:11435) and expose only "
+                "an authenticated reverse proxy; restrict the proxy port with a host firewall."
+            ),
+        },
         "auth_posture": {
             "control_id": "Art. 15",
             "description": (
@@ -184,7 +195,9 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
             "remediation": (
                 "Implement strong authentication (MFA) for all endpoints that could process PHI; "
-                "enforce session timeouts."
+                "enforce session timeouts. Note: a static bearer token at a reverse proxy is a "
+                "single-factor shared secret and cannot by itself satisfy an MFA expectation — "
+                "front the proxy with an SSO/OIDC or mTLS layer for that."
             ),
         },
         "tls": {
@@ -256,6 +269,17 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
     },
 
     "SOC2": {
+        "network_exposure": {
+            "control_id": "CC6.6",
+            "description": (
+                "Logical access security measures against threats from outside system boundaries — "
+                "an inference API reachable beyond the local host without verified access control."
+            ),
+            "remediation": (
+                "Bind Ollama to loopback on an internal port and expose only an authenticated reverse proxy; "
+                "restrict the proxy port with a host firewall."
+            ),
+        },
         "auth_posture": {
             "control_id": "CC6.1",
             "description": (
@@ -400,7 +424,27 @@ def run_compliance_export(findings: dict, profile: str = "general") -> dict:
     return result
 
 
-def render_compliance_markdown(result: dict) -> str:
+def not_assessed_findings(findings: dict, profile: str = "general") -> list[dict]:
+    """
+    Findings whose status is NOT_ASSESSED, with the controls they would map to
+    in the profile. They are listed explicitly so an empty "triggered
+    controls" list is never read as "compliant".
+    """
+    frameworks = PROFILES.get(profile.lower(), [])
+    out: list[dict] = []
+    for finding_key, status in findings.items():
+        if str(status).upper() != "NOT_ASSESSED":
+            continue
+        controls = [
+            {"framework": fw, "control_id": FRAMEWORK_MAPS[fw][finding_key]["control_id"]}
+            for fw in frameworks
+            if finding_key in FRAMEWORK_MAPS.get(fw, {})
+        ]
+        out.append({"finding": finding_key, "controls": controls})
+    return out
+
+
+def render_compliance_markdown(result: dict, not_assessed: list[dict] | None = None) -> str:
     """
     Format compliance export result as a Markdown section with per-framework tables.
 
@@ -423,7 +467,10 @@ def render_compliance_markdown(result: dict) -> str:
         lines.append("")
 
         if not hits:
-            lines.append("_No triggered controls for this profile._")
+            lines.append(
+                "_No triggered controls among the findings that were assessed._"
+                if not_assessed else "_No triggered controls for this profile._"
+            )
             lines.append("")
             continue
 
@@ -445,10 +492,23 @@ def render_compliance_markdown(result: dict) -> str:
             )
         lines.append("")
 
+    if not_assessed:
+        lines += [
+            "### Not assessed",
+            "",
+            "These checks could not be run against the target, so the absence of triggered "
+            "controls above does **not** indicate compliance for them:",
+            "",
+        ]
+        for item in not_assessed:
+            ctrls = ", ".join(f"{c['framework']} {c['control_id']}" for c in item["controls"]) or "—"
+            lines.append(f"- `{item['finding']}` — {ctrls}")
+        lines.append("")
+
     return "\n".join(lines)
 
 
-def render_compliance_json(result: dict) -> dict:
+def render_compliance_json(result: dict, not_assessed: list[dict] | None = None) -> dict:
     """
     Return a structured dict for JSON output embedding.
 
@@ -458,8 +518,11 @@ def render_compliance_json(result: dict) -> dict:
     Returns:
         Dict with ``compliance_mapping``, ``framework_count``, ``total_hits``.
     """
-    return {
+    out = {
         "compliance_mapping": result,
         "framework_count": len(result),
         "total_hits": sum(len(hits) for hits in result.values()),
     }
+    if not_assessed:
+        out["not_assessed"] = not_assessed
+    return out

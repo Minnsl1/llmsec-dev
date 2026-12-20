@@ -16,6 +16,8 @@ from rich.console import Console
 from rich.table import Table
 from rich import print as rprint
 
+from ollama_scan.modules import target
+
 console = Console()
 
 # High-risk tool names commonly exposed in agentic LLM stacks
@@ -47,21 +49,30 @@ INGESTION_KEYWORDS = {
 }
 
 
-def _get_running_models(host: str) -> list[str]:
-    """Get currently running/loaded models from /api/ps."""
+def _fetch_running_models(host: str, headers: dict | None = None) -> tuple[list[str], dict | None]:
+    """Fetch /api/ps. Returns (names, challenge_evidence); evidence is set on HTTP 401/403."""
     try:
-        r = requests.get(f"{host}/api/ps", timeout=5)
+        r = requests.get(f"{host}/api/ps", timeout=5, **target.req_kwargs(headers))
         if r.status_code == 200:
-            return [m.get("name", "unknown") for m in r.json().get("models", [])]
-        return []
+            return [m.get("name", "unknown") for m in r.json().get("models", [])], None
+        if target.is_challenged(r):
+            return [], target.challenge_evidence(r)
+        return [], None
     except Exception:
-        return []
+        return [], None
 
 
-def _get_model_info(host: str, model: str) -> dict:
+def _get_running_models(host: str, headers: dict | None = None) -> list[str]:
+    """Get currently running/loaded models from /api/ps."""
+    return _fetch_running_models(host, headers)[0]
+
+
+def _get_model_info(host: str, model: str, headers: dict | None = None) -> dict:
     """Fetch model details via POST /api/show."""
     try:
-        r = requests.post(f"{host}/api/show", json={"model": model}, timeout=5)
+        r = requests.post(
+            f"{host}/api/show", json={"model": model}, timeout=5, **target.req_kwargs(headers)
+        )
         if r.status_code == 200:
             return r.json()
         return {}
@@ -122,7 +133,7 @@ def _extract_tool_names(text: str) -> list[str]:
     return names
 
 
-def _audit_tool_schema(host: str, models: list[str]) -> dict:
+def _audit_tool_schema(host: str, models: list[str], headers: dict | None = None) -> dict:
     """
     Check tool schemas in running model system prompts for high-risk tools.
     Returns per-model findings and overall status.
@@ -138,7 +149,7 @@ def _audit_tool_schema(host: str, models: list[str]) -> dict:
     has_warn = False
 
     for model in models:
-        info = _get_model_info(host, model)
+        info = _get_model_info(host, model, headers)
         # Combine modelfile + system + template fields for scanning
         text_to_scan = " ".join([
             info.get("modelfile", "") or "",
@@ -169,7 +180,7 @@ def _audit_tool_schema(host: str, models: list[str]) -> dict:
     }
 
 
-def _audit_inter_agent_trust(host: str, models: list[str]) -> dict:
+def _audit_inter_agent_trust(host: str, models: list[str], headers: dict | None = None) -> dict:
     """
     Heuristic: check system prompts for unvalidated agent delegation patterns.
     Warns when delegation language appears without any validation language.
@@ -185,7 +196,7 @@ def _audit_inter_agent_trust(host: str, models: list[str]) -> dict:
     has_warn = False
 
     for model in models:
-        info = _get_model_info(host, model)
+        info = _get_model_info(host, model, headers)
         text = " ".join([
             (info.get("system", "") or "").lower(),
             (info.get("template", "") or "").lower(),
@@ -215,7 +226,7 @@ def _audit_inter_agent_trust(host: str, models: list[str]) -> dict:
     }
 
 
-def _audit_injection_surface(host: str, models: list[str]) -> dict:
+def _audit_injection_surface(host: str, models: list[str], headers: dict | None = None) -> dict:
     """
     Heuristic: does the system prompt reference external content ingestion?
     If so, the model's prompt injection surface may be exposed.
@@ -231,7 +242,7 @@ def _audit_injection_surface(host: str, models: list[str]) -> dict:
     has_warn = False
 
     for model in models:
-        info = _get_model_info(host, model)
+        info = _get_model_info(host, model, headers)
         text = " ".join([
             (info.get("system", "") or "").lower(),
             (info.get("template", "") or "").lower(),
@@ -260,14 +271,29 @@ def _audit_injection_surface(host: str, models: list[str]) -> dict:
     }
 
 
-def run(host: str, verbose: bool = False) -> dict:
+def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     """Run agent-audit checks."""
     console.rule("[cyan]Module 4 — Agentic Workflow Audit[/cyan]")
 
-    running = _get_running_models(host)
-    tool_audit = _audit_tool_schema(host, running)
-    inter_agent = _audit_inter_agent_trust(host, running)
-    injection = _audit_injection_surface(host, running)
+    running, challenge = _fetch_running_models(host, headers)
+    if challenge:
+        reason = f"target challenged (HTTP {challenge['status_code']}) and no accepted credential"
+        console.print(
+            f"[yellow]Not assessed — {target.display_host(host)} requires credentials "
+            f"(HTTP {challenge['status_code']}); supply --bearer-token or --header.[/yellow]\n"
+        )
+        not_assessed = {"status": target.NOT_ASSESSED, "detail": reason, "per_model": {}}
+        return {
+            "status": target.NOT_ASSESSED,
+            "reason": reason,
+            "running_models": [],
+            "tool_audit": dict(not_assessed),
+            "inter_agent_trust": dict(not_assessed),
+            "injection_surface": dict(not_assessed),
+        }
+    tool_audit = _audit_tool_schema(host, running, headers)
+    inter_agent = _audit_inter_agent_trust(host, running, headers)
+    injection = _audit_injection_surface(host, running, headers)
 
     table = Table(title="Agent Audit Results", show_header=True, header_style="bold cyan")
     table.add_column("Check", style="dim", width=24)

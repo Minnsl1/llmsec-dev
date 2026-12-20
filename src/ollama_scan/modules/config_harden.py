@@ -9,18 +9,17 @@ Generates:
 """
 from __future__ import annotations
 
-import ipaddress
-import socket
 from urllib.parse import urlparse
 
-import requests
 from rich.console import Console
 from rich.syntax import Syntax
 from rich.panel import Panel
 
+from ollama_scan.modules import target
+
 console = Console()
 
-LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+LOOPBACK_HOSTS = target.LOOPBACK_HOSTS
 
 
 HARDENED_SYSTEMD_UNIT = """\
@@ -36,7 +35,7 @@ Restart=always
 RestartSec=3
 
 # Bind only to loopback — prevents LAN exposure
-Environment="OLLAMA_HOST=127.0.0.1:11434"
+Environment="OLLAMA_HOST=127.0.0.1:11435"
 Environment="OLLAMA_MODELS=/var/lib/ollama/models"
 
 # Restrict network namespace (loopback only)
@@ -51,62 +50,77 @@ ReadWritePaths=/var/lib/ollama /var/lib/ollama/models
 WantedBy=multi-user.target
 """
 
-CADDY_REVERSE_PROXY = """\
-ollama.yourdomain.com {
-    basicauth /* {
-        # Generate password hash: caddy hash-password
-        youruser $2a$14$...hashed_password_here...
-    }
-    reverse_proxy 127.0.0.1:11434
-    tls your@email.com
+CADDY_REVERSE_PROXY = """# Loopback-alt-port pattern: Ollama listens on 127.0.0.1:11435 only
+# (OLLAMA_HOST=127.0.0.1:11435); Caddy fronts it on :11434 and requires a bearer token.
+# Ollama itself has no API-key auth — the key belongs to this proxy.
+# Static bearer tokens are single-factor shared secrets: not MFA.
+:11434 {
+    @unauthorized not header Authorization "Bearer {env.OLLAMA_PROXY_TOKEN}"
+    respond @unauthorized "Unauthorized" 401
+
+    reverse_proxy 127.0.0.1:11435
+    # Add a `tls` directive (or use a hostname site address) when exposing beyond this machine.
 }
 """
 
-UFW_RULES = """\
-# Block direct Ollama API access from LAN
-ufw deny in on eth0 to any port 11434
-# Allow only loopback
-ufw allow in on lo to any port 11434
+WINDOWS_NOTE = (
+    "Windows: the systemd unit and UFW rules above are Linux-only. On Windows set "
+    "OLLAMA_HOST=127.0.0.1:11435 for the Ollama service, run Caddy (e.g. as a service via NSSM or "
+    "`caddy run`) with the Caddyfile above, and restrict the front port with Windows Defender "
+    "Firewall inbound rules instead of UFW."
+)
+
+UFW_RULES = """# Block direct access to the Ollama upstream port from the LAN
+ufw deny in on eth0 to any port 11435
+# Allow only loopback to reach the upstream
+ufw allow in on lo to any port 11435
 ufw reload
 """
 
 
 def _check_binding(host: str) -> dict:
     """
-    Infer binding from the target URL; for loopback targets, also probe the
-    local machine's LAN IP to catch an OLLAMA_HOST that is wider than the URL
-    suggests. Remote targets are never probed from here — the LAN IP of this
-    machine says nothing about them.
+    Infer the bind scope of the target port.
+
+    Uses the shared scope helper: a loopback target is TCP-probed on every
+    non-loopback local address (no HTTP, so no credential is ever sent).
+    Remote targets are never probed from here — this machine's addresses say
+    nothing about them. The result is an upper bound on the bind address, not
+    proof of external reachability (a firewall may still block callers).
     """
     parsed = urlparse(host if "://" in host else f"http://{host}")
     hostname = (parsed.hostname or "").lower()
 
     if hostname in ("0.0.0.0", "::"):
-        return {"status": "VULNERABLE", "detail": "Bound to 0.0.0.0 — LAN/internet exposed"}
-    if hostname not in LOOPBACK_HOSTS:
-        return {"status": "unknown", "detail": "Cannot determine binding from URL alone"}
+        return {
+            "status": "VULNERABLE", "scope": target.SCOPE_BEYOND,
+            "detail": "Target is the wildcard address 0.0.0.0 — listening on all interfaces (LAN/internet exposed)",
+        }
+    if not target.is_loopback_host(hostname):
+        return {
+            "status": "unknown", "scope": target.SCOPE_UNKNOWN,
+            "detail": "Cannot determine binding from URL alone",
+        }
 
-    primary = {"status": "ok", "detail": "Bound to loopback (safe)"}
-    port = parsed.port or 11434
-    try:
-        lan_ip = socket.gethostbyname(socket.gethostname())
-        if ipaddress.ip_address(lan_ip).is_loopback:
-            return primary  # no distinct LAN address to probe (e.g. 127.0.1.1)
-        r = requests.get(f"http://{lan_ip}:{port}/api/tags", timeout=2)
-        if r.status_code == 200:
-            return {
-                "status": "VULNERABLE",
-                "detail": (
-                    f"Ollama is reachable from LAN IP {lan_ip} despite the loopback "
-                    "target — verify OLLAMA_HOST binding."
-                ),
-            }
-    except (OSError, ValueError, requests.RequestException):
-        pass  # Expected when properly bound to loopback
-    return primary
+    info = target.classify_scope(host)
+    scope = info["scope"]
+    if scope == target.SCOPE_BEYOND:
+        return {
+            "status": "VULNERABLE", "scope": scope, "evidence": info["evidence"],
+            "detail": f"Port is reachable beyond loopback despite the loopback target — {info['evidence']}; verify OLLAMA_HOST binding.",
+        }
+    if scope == target.SCOPE_LOOPBACK:
+        return {
+            "status": "ok", "scope": scope, "evidence": info["evidence"],
+            "detail": f"Appears bound to loopback only — {info['evidence']}",
+        }
+    return {
+        "status": "unknown", "scope": scope, "evidence": info["evidence"],
+        "detail": f"Binding could not be determined — {info['evidence']}",
+    }
 
 
-def run(host: str, verbose: bool = False) -> dict:
+def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     """Run config-harden analysis and print remediation templates."""
     console.rule("[cyan]Module 5 — Config Hardening[/cyan]")
 
@@ -115,7 +129,8 @@ def run(host: str, verbose: bool = False) -> dict:
     if binding["status"] == "VULNERABLE":
         console.print(f"[bold red]⚠ {binding['detail']}[/bold red]\n")
     else:
-        console.print(f"[green]✓ {binding['detail']}[/green]\n")
+        style = "green" if binding["status"] == "ok" else "yellow"
+        console.print(f"[{style}]{binding['detail']}[/{style}]\n")
 
     console.print(Panel.fit(
         "[bold]Recommended Hardened systemd Unit[/bold]\n[dim](Linux only — save to /etc/systemd/system/ollama.service)[/dim]",
@@ -124,10 +139,12 @@ def run(host: str, verbose: bool = False) -> dict:
     console.print(Syntax(HARDENED_SYSTEMD_UNIT, "ini", theme="monokai", line_numbers=False))
 
     console.print(Panel.fit(
-        "[bold]Caddy Reverse Proxy with Auth[/bold]",
+        "[bold]Caddy Reverse Proxy with Bearer Auth (loopback upstream)[/bold]",
         border_style="dim",
     ))
     console.print(Syntax(CADDY_REVERSE_PROXY, "caddyfile", theme="monokai", line_numbers=False))
+
+    console.print(f"[dim]{WINDOWS_NOTE}[/dim]\n")
 
     console.print(Panel.fit(
         "[bold]UFW Firewall Rules[/bold]",

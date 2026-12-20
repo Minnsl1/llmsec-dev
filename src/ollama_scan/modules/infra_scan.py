@@ -9,6 +9,7 @@ Checks:
 """
 from __future__ import annotations
 
+import secrets
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
@@ -17,6 +18,8 @@ import requests
 from rich.console import Console
 from rich.table import Table
 from rich import print as rprint
+
+from ollama_scan.modules import target
 
 console = Console()
 
@@ -31,38 +34,147 @@ OTHER_LLM_PORT_HINTS = {
 OSV_API = "https://api.osv.dev/v1/query"
 
 
-def _check_version(host: str) -> dict:
+def _unreachable(exc: Exception, host: str, **extra) -> dict:
+    kind = target.classify_failure(exc)
+    return {
+        **extra,
+        "status": "unreachable",
+        "failure": kind,
+        "detail": target.failure_message(kind, host),
+    }
+
+
+def _check_version(host: str, headers: dict | None = None) -> dict:
     """Detect Ollama version from /api/version endpoint."""
     try:
-        r = requests.get(f"{host}/api/version", timeout=5)
+        r = requests.get(f"{host}/api/version", timeout=5, **target.req_kwargs(headers))
         if r.status_code == 200:
             version = r.json().get("version", "unknown")
             return {"status": "ok", "version": version}
+        if target.is_challenged(r):
+            return {"status": "challenged", "version": None, **target.challenge_evidence(r)}
         return {"status": "error", "version": None, "detail": f"HTTP {r.status_code}"}
-    except requests.ConnectionError:
-        return {"status": "unreachable", "version": None}
+    except (requests.ConnectionError, requests.Timeout) as e:
+        # A read timeout means the peer accepted the connection but never
+        # answered; nothing is assessable there, so it counts as unreachable.
+        return _unreachable(e, host, version=None)
     except Exception as e:
         return {"status": "error", "version": None, "detail": str(e)}
 
 
-def _check_auth(host: str) -> dict:
-    """Check if Ollama API is accessible without authentication."""
+def _get_tags(host: str, headers: dict | None = None):
+    return requests.get(f"{host}/api/tags", timeout=5, **target.req_kwargs(headers))
+
+
+def _check_auth(host: str, headers: dict | None = None, scope: str | None = None) -> dict:
+    """
+    Classify the auth posture of GET /api/tags.
+
+    The first probe is always anonymous. ``scope`` (from
+    ``target.classify_scope``) decides how an *open* endpoint is rated:
+    beyond loopback -> VULNERABLE, loopback only -> INFO, unknown -> WARN.
+    A 401/403 is a "challenge": the endpoint is protected. When credentials
+    are supplied they are then tried to verify the protection is real
+    (anonymous refused, credential accepted), with a bogus bearer token as a
+    negative control.
+    """
+    scope = scope or target.SCOPE_UNKNOWN
+    base = {"scope": scope}
     try:
-        r = requests.get(f"{host}/api/tags", timeout=5)
+        r = _get_tags(host)
         if r.status_code == 200:
-            return {"status": "VULNERABLE", "detail": "No auth required — /api/tags returned HTTP 200"}
-        elif r.status_code == 401:
-            return {"status": "ok", "detail": "Auth enforced (HTTP 401)"}
-        return {"status": "unknown", "detail": f"HTTP {r.status_code}"}
-    except requests.ConnectionError:
-        return {"status": "unreachable", "detail": "Could not connect to Ollama"}
+            return {**base, **_open_result(scope, r.status_code)}
+        if target.is_challenged(r):
+            return {**base, **_challenged_result(host, r, headers)}
+        return {**base, "status": "unknown", "status_code": r.status_code,
+                "detail": f"HTTP {r.status_code}"}
+    except (requests.ConnectionError, requests.Timeout) as e:
+        return {**base, **_unreachable(e, host)}
     except Exception as e:
-        return {"status": "error", "detail": str(e)}
+        return {**base, "status": "error", "detail": str(e)}
+
+
+def _open_result(scope: str, status_code: int) -> dict:
+    common = {"status_code": status_code, "challenge": False}
+    if scope == target.SCOPE_LOOPBACK:
+        return {
+            **common,
+            "status": "INFO",
+            "finding": "unauthenticated_loopback_only",
+            "detail": (
+                "No auth required (/api/tags returned HTTP 200) but the port appears bound to loopback "
+                "only; any local process can reach it directly, bypassing a fronting proxy"
+            ),
+        }
+    if scope == target.SCOPE_BEYOND:
+        return {
+            **common,
+            "status": "VULNERABLE",
+            "detail": "No auth required — /api/tags returned HTTP 200",
+        }
+    return {
+        **common,
+        "status": "WARN",
+        "finding": "unauthenticated_scope_unknown",
+        "detail": (
+            "No auth required (/api/tags returned HTTP 200) and the network scope of the port "
+            "could not be determined"
+        ),
+    }
+
+
+def _challenged_result(host: str, anon_response, headers: dict | None) -> dict:
+    result = {
+        "status": "ok",
+        **target.challenge_evidence(anon_response),
+        "detail": (
+            "Protected endpoint detected — anonymous access refused at /api/tags "
+            f"(HTTP {anon_response.status_code}); deployment-wide effectiveness not established"
+        ),
+    }
+    if not headers:
+        return result
+    try:
+        authed = _get_tags(host, headers)
+    except requests.RequestException:
+        result["auth_enforced_verified"] = False
+        result["detail"] += "; could not verify the supplied credential"
+        return result
+    result["credential_status_code"] = authed.status_code
+    if authed.status_code == 200:
+        result["auth_enforced_verified"] = True
+        result["detail"] = (
+            f"Auth enforced and verified — anonymous refused (HTTP {anon_response.status_code}), "
+            "supplied credential accepted (HTTP 200)"
+        )
+    else:
+        result["auth_enforced_verified"] = False
+        result["credential_rejected"] = target.is_challenged(authed)
+        result["detail"] += f"; supplied credential was not accepted (HTTP {authed.status_code})"
+        return result
+    if any(k.lower() == "authorization" for k in headers):
+        result["negative_control"] = _negative_control(host)
+        if result["negative_control"] == "failed":
+            result["status"] = "WARN"
+            result["finding"] = "auth_accepts_bogus_token"
+            result["detail"] = "A bogus bearer token was accepted — the proxy does not validate credentials"
+    return result
+
+
+def _negative_control(host: str) -> str:
+    """Send a random bearer token; a real gate must refuse it."""
+    try:
+        r = _get_tags(host, {"Authorization": "Bearer " + secrets.token_hex(16)})
+    except requests.RequestException:
+        return "skipped"
+    return "passed" if target.is_challenged(r) else "failed"
 
 
 def _check_tls(host: str) -> dict:
-    """Flag plaintext (HTTP) inference API exposure."""
+    """Flag plaintext (HTTP) inference API; INFO when the target is loopback."""
     if host.startswith("http://"):
+        if target.is_loopback_host(target.hostname_of(host)):
+            return {"status": "INFO", "detail": "Plaintext HTTP to a loopback target — traffic stays on this machine"}
         return {"status": "WARN", "detail": "API is on plaintext HTTP — no TLS"}
     elif host.startswith("https://"):
         return {"status": "ok", "detail": "TLS in use"}
@@ -159,12 +271,14 @@ def _check_port_exposure(host: str) -> list[dict]:
     return findings
 
 
-def run(host: str, verbose: bool = False) -> dict:
+def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     """Run all infra-scan checks and return results dict."""
     console.rule("[cyan]Module 1 — Infrastructure Scan[/cyan]")
 
-    version_result = _check_version(host)
-    auth_result = _check_auth(host)
+    scope_info = target.classify_scope(host)
+    version_result = _check_version(host, headers)
+    auth_result = _check_auth(host, headers, scope_info["scope"])
+    auth_result["evidence"] = scope_info["evidence"]
     tls_result = _check_tls(host)
     port_findings = _check_port_exposure(host)
 
@@ -180,11 +294,18 @@ def run(host: str, verbose: bool = False) -> dict:
     def _status_color(s: str) -> str:
         if s in ("VULNERABLE", "WARN"):
             return f"[bold red]{s}[/bold red]"
+        if s in ("INFO", "challenged"):
+            return f"[cyan]{s}[/cyan]"
         if s == "ok":
             return "[green]OK[/green]"
         return f"[yellow]{s}[/yellow]"
 
-    table.add_row("Version", _status_color(version_result["status"]), version or "—")
+    table.add_row(
+        "Version",
+        _status_color(version_result["status"]),
+        version or version_result.get("detail") or ("auth required" if version_result["status"] == "challenged" else "—"),
+    )
+    table.add_row("Scope", "[cyan]INFO[/cyan]", f"{scope_info['scope']} — {scope_info['evidence']}")
     table.add_row("Auth Posture", _status_color(auth_result["status"]), auth_result["detail"])
     table.add_row("TLS", _status_color(tls_result["status"]), tls_result["detail"])
 
@@ -218,4 +339,5 @@ def run(host: str, verbose: bool = False) -> dict:
         "tls": tls_result,
         "cves": cve_results,
         "port_exposure": port_findings,
+        "scope": scope_info,
     }

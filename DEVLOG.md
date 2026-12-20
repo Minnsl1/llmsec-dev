@@ -5,6 +5,40 @@
 
 ---
 
+## 2026-12-20 — v1.1.0
+
+**Status:** ✅ 201 tests passing; version bumped, not yet published to PyPI/tagged
+
+### What was done
+
+Auth-posture / protected-target redesign (brief: `llmsec-claude-code-brief-2026-12-20`).
+
+**Honesty (P0)**
+- 401/403 is now "challenged" (evidence: status, auth scheme, server), not error/unknown
+- Unreachable message names target and failure kind (refused/timeout/TLS/DNS); ReadTimeout counts as unreachable
+- Modules 2-4 return `NOT_ASSESSED` when challenged; no more `PASS` for untested ssrf/template_injection; compliance output has a "Not assessed" section
+- Removed "Bound to loopback (safe)" wording
+
+**Scope model (P1)**
+- New `modules/target.py`: scope = loopback_only | beyond_loopback | unknown via TCP connect to all non-loopback local addresses
+- Open + loopback-only = INFO (no severity); open + beyond = CRITICAL; open + unknown = WARN
+- Binding/scope feed severity; TLS WARN only for non-loopback http://
+
+**Credentials (P2)**
+- `--header`, `--bearer-token` (env `OLLAMA_SCAN_BEARER_TOKEN`), `--bearer-token-env`, `--allow-insecure-token`
+- Per-target only; never to OSV or LAN probe; no redirects; never printed
+- `auth_enforced_verified` + bogus-token negative control; `coverage`, `--require-full-coverage` (exit 3), `reasons` in JSON
+
+**P3**
+- `network_exposure` compliance key (EU AI Act Art. 15, SOC2 CC6.6); HIPAA MFA caveat; Caddy bearer template with loopback upstream + Windows note
+- Single-module commands set exit codes; reachability probe with `--skip infra`
+
+### Not done
+- `--front` architecture verification and real listening-socket lookup (item 13)
+- NIST/HIPAA `network_exposure` mappings (citations unverified)
+
+---
+
 ## 2026-12-20 — v1.0.3
 
 **Status:** ✅ v1.0.3 live on PyPI, tagged `v1.0.3`, 108 tests passing, CI green

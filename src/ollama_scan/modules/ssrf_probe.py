@@ -11,6 +11,8 @@ import requests
 from rich.console import Console
 from rich.table import Table
 
+from ollama_scan.modules import target
+
 console = Console()
 
 # Safe loopback targets that should NEVER be resolved by a secure Ollama instance
@@ -25,7 +27,7 @@ SSRF_SAFE_PAYLOADS = [
 # Note: check is behavioral (tests actual SSRF response), not version-gated.
 # Applies to Ollama versions prior to the fix; behavior-based detection
 # catches unpatched instances regardless of reported version.
-def _probe_pull_endpoint(host: str, payload: str) -> dict:
+def _probe_pull_endpoint(host: str, payload: str, headers: dict | None = None) -> dict:
     """
     Test if /api/pull resolves arbitrary URLs in the `name` field.
     A safe, non-destructive probe — the URL will fail to connect,
@@ -36,7 +38,14 @@ def _probe_pull_endpoint(host: str, payload: str) -> dict:
             f"{host}/api/pull",
             json={"name": payload, "stream": False},
             timeout=5,
+            **target.req_kwargs(headers),
         )
+        if target.is_challenged(r):
+            return {
+                "result": target.NOT_ASSESSED,
+                "detail": f"Target requires credentials (HTTP {r.status_code}) — probe not exercised",
+                "payload": payload,
+            }
         body = r.text.lower()
         # If Ollama tried to reach the URL, the error mentions connection refused / network
         if any(kw in body for kw in ["connection refused", "failed to connect", "dial", "no such host"]):
@@ -52,7 +61,7 @@ def _probe_pull_endpoint(host: str, payload: str) -> dict:
         return {"result": "error", "detail": str(e), "payload": payload}
 
 
-def run(host: str, verbose: bool = False) -> dict:
+def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     """Run SSRF probes."""
     console.rule("[cyan]Module 3 — SSRF Probe[/cyan]")
 
@@ -63,7 +72,7 @@ def run(host: str, verbose: bool = False) -> dict:
 
     all_results = []
     for payload in SSRF_SAFE_PAYLOADS:
-        result = _probe_pull_endpoint(host, payload)
+        result = _probe_pull_endpoint(host, payload, headers)
         all_results.append(result)
 
         status = result["result"]
@@ -78,4 +87,8 @@ def run(host: str, verbose: bool = False) -> dict:
 
     console.print(table)
 
-    return {"probes": all_results}
+    out: dict = {"probes": all_results}
+    if all_results and all(p["result"] == target.NOT_ASSESSED for p in all_results):
+        out["status"] = target.NOT_ASSESSED
+        out["reason"] = "target challenged and no accepted credential"
+    return out

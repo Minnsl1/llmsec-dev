@@ -17,6 +17,7 @@ from rich.table import Table
 from rich.panel import Panel
 from ollama_scan.modules.compliance_export import (
     run_compliance_export,
+    not_assessed_findings,
     render_compliance_markdown,
     render_compliance_json,
 )
@@ -74,41 +75,97 @@ def _module_has_issues(data) -> bool:
     return False
 
 
+_RANK = {"LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
+
+MODULE_KEYS = ("infra_scan", "model_verify", "ssrf_probe", "agent_audit", "config_harden")
+
+
+def _severity_with_reasons(findings: dict) -> tuple[str, list[str]]:
+    """Overall severity plus the reasons that set it, strongest first."""
+    hits: list[tuple[str, str]] = []
+    infra = findings.get("infra_scan", {})
+    auth = infra.get("auth", {})
+    auth_status = auth.get("status")
+    binding = findings.get("config_harden", {}).get("binding", {})
+    scope = auth.get("scope") or infra.get("scope", {}).get("scope")
+
+    if auth_status == "VULNERABLE" and scope != "loopback_only":
+        hits.append(("CRITICAL", "unauthenticated API reachable beyond loopback"))
+    elif auth_status == "WARN":
+        hits.append(("MEDIUM", auth.get("detail") or "authentication posture needs review"))
+    # Exposure beyond loopback is only a finding when auth is not verified as enforced.
+    exposed = binding.get("status") == "VULNERABLE" or scope == "beyond_loopback"
+    if exposed and auth_status != "ok" and auth_status != "VULNERABLE":
+        hits.append((
+            "CRITICAL" if binding.get("status") == "VULNERABLE" and not auth_status else "HIGH",
+            "port is exposed beyond loopback and authentication is not verified",
+        ))
+    if infra.get("tls", {}).get("status") == "WARN":
+        hits.append(("MEDIUM", "plaintext HTTP to a non-loopback target"))
+    if any(p.get("status") == "WARN" for p in infra.get("port_exposure", [])):
+        hits.append(("MEDIUM", "additional LLM ports open on a non-loopback host"))
+    if any(p.get("result") == "VULNERABLE" for p in findings.get("ssrf_probe", {}).get("probes", [])):
+        hits.append(("HIGH", "SSRF probe succeeded"))
+    if findings.get("model_verify", {}).get("findings"):
+        hits.append(("HIGH", "chat template injection patterns found"))
+    for r in findings.get("model_verify", {}).get("sha256_results") or []:
+        if r.get("status") == "CHANGED":
+            hits.append(("CRITICAL", "model digest changed since baseline"))
+            break
+    if not hits:
+        return "LOW", []
+    hits.sort(key=lambda h: -_RANK[h[0]])
+    return hits[0][0], [f"{lvl}: {why}" for lvl, why in hits]
+
+
 def _severity(findings: dict) -> str:
     """Determine overall severity from results."""
-    vulns = []
-    if findings.get("infra_scan", {}).get("auth", {}).get("status") == "VULNERABLE":
-        vulns.append("CRITICAL")
-    if findings.get("infra_scan", {}).get("tls", {}).get("status") == "WARN":
-        vulns.append("MEDIUM")
-    if any(p.get("status") == "WARN" for p in findings.get("infra_scan", {}).get("port_exposure", [])):
-        vulns.append("MEDIUM")
-    if any(p.get("result") == "VULNERABLE" for p in findings.get("ssrf_probe", {}).get("probes", [])):
-        vulns.append("HIGH")
-    if findings.get("model_verify", {}).get("findings"):
-        vulns.append("HIGH")
-    if findings.get("model_verify", {}).get("sha256_results"):
-        for r in findings["model_verify"]["sha256_results"]:
-            if r.get("status") == "CHANGED":
-                vulns.append("CRITICAL")
-                break
-    if not vulns:
-        return "LOW"
-    if "CRITICAL" in vulns:
-        return "CRITICAL"
-    if "HIGH" in vulns:
-        return "HIGH"
-    return "MEDIUM"
+    return _severity_with_reasons(findings)[0]
 
 
-def _render_markdown(findings: dict) -> str:
+def _module_not_assessed(data) -> bool:
+    """True if any status/result in the module is NOT_ASSESSED."""
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if k in ("status", "result") and isinstance(v, str) and v.upper() == "NOT_ASSESSED":
+                return True
+            if _module_not_assessed(v):
+                return True
+    elif isinstance(data, list):
+        return any(_module_not_assessed(i) for i in data)
+    return False
+
+
+def _module_label(data) -> str:
+    if _module_has_issues(data):
+        return "⚠ Issues Found"
+    if _module_not_assessed(data):
+        return "➖ Not assessed"
+    return "✅ OK"
+
+
+def coverage(findings: dict, skipped: list[str] | None = None) -> dict:
+    """``{"coverage": "full"|"partial", "reasons": [...]}`` — which modules actually assessed the target."""
+    reasons: list[str] = []
+    for name in MODULE_KEYS:
+        if name in findings:
+            if _module_not_assessed(findings[name]):
+                reasons.append(f"{name}: not assessed (target requires credentials)")
+        else:
+            reasons.append(f"{name}: skipped")
+    return {"coverage": "partial" if reasons else "full", "reasons": reasons}
+
+
+def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None = None) -> str:
     """Generate Markdown report."""
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     sev = _severity(findings)
     lines = [
         "# 🔐 ollama-scan Security Report",
         f"**Generated:** {now}  ",
-        f"**Overall Severity:** {sev}",
+        f"**Overall Severity:** {sev}  ",
+        *([f"**Coverage:** {cov['coverage']}" + (f" — {'; '.join(cov['reasons'])}" if cov["reasons"] else "") + "  "] if cov else []),
+        *([f"**Credentials:** {meta['credentials']}  "] if meta and meta.get("credentials") else []),
         "",
         "---",
         "",
@@ -119,8 +176,7 @@ def _render_markdown(findings: dict) -> str:
     ]
 
     for module, data in findings.items():
-        status = "⚠ Issues Found" if _module_has_issues(data) else "✅ OK"
-        lines.append(f"| {module} | {status} |")
+        lines.append(f"| {module} | {_module_label(data)} |")
 
     lines += [
         "",
@@ -152,8 +208,9 @@ def _render_html(findings: dict) -> str:
     module_rows = ""
     for module, data in findings.items():
         has_issues = _module_has_issues(data)
-        icon = "⚠ Issues Found" if has_issues else "✅ OK"
-        style = 'style="color:#e74c3c"' if has_issues else 'style="color:#2ecc71"'
+        icon = _module_label(data)
+        color = "#e74c3c" if has_issues else ("#f39c12" if _module_not_assessed(data) else "#2ecc71")
+        style = f'style="color:{color}"'
         module_rows += f"<tr><td>{module}</td><td {style}>{icon}</td></tr>\n"
 
     # Build OWASP rows
@@ -251,21 +308,43 @@ def _extract_compliance_findings(findings: dict) -> dict:
     if auth_status:
         flat["auth_posture"] = auth_status.upper()
 
+    # network_exposure — reachable beyond loopback without verified access control.
+    # Separate from auth_posture; a challenged (protected) endpoint is not flagged.
+    binding = findings.get("config_harden", {}).get("binding", {})
+    scope = findings.get("infra_scan", {}).get("auth", {}).get("scope") or binding.get("scope")
+    exposed = binding.get("status") == "VULNERABLE" or scope == "beyond_loopback"
+    if exposed and auth_status.lower() != "ok":
+        flat["network_exposure"] = "WARN"
+
     # tls — from infra_scan
     tls_status = findings.get("infra_scan", {}).get("tls", {}).get("status", "")
     if tls_status:
         flat["tls"] = tls_status.upper()
 
     # ssrf — from ssrf_probe: any VULNERABLE probe → VULNERABLE, else PASS
+    # PASS only when every probe was actually exercised and came back clean.
     probes = findings.get("ssrf_probe", {}).get("probes", [])
     if probes:
-        ssrf_hit = any(p.get("result", "").upper() == "VULNERABLE" for p in probes)
-        flat["ssrf"] = "VULNERABLE" if ssrf_hit else "PASS"
+        results = [p.get("result", "").upper() for p in probes]
+        if "VULNERABLE" in results:
+            flat["ssrf"] = "VULNERABLE"
+        elif "WARN" in results:
+            flat["ssrf"] = "WARN"
+        elif all(r == "OK" for r in results):
+            flat["ssrf"] = "PASS"
+        else:
+            flat["ssrf"] = "NOT_ASSESSED"
 
     # template_injection — from model_verify: non-empty findings list → WARN
-    mv_findings = findings.get("model_verify", {}).get("findings", [])
-    if isinstance(mv_findings, list):
-        flat["template_injection"] = "WARN" if mv_findings else "PASS"
+    mv = findings.get("model_verify", {})
+    mv_findings = mv.get("findings", [])
+    if isinstance(mv_findings, list) and mv:
+        if mv_findings:
+            flat["template_injection"] = "WARN"
+        elif mv.get("status") == "NOT_ASSESSED" or not mv.get("models"):
+            flat["template_injection"] = "NOT_ASSESSED"  # no model templates were inspected
+        else:
+            flat["template_injection"] = "PASS"
 
     # tool_schema / inter_agent_trust / injection_surface — from agent_audit
     agent = findings.get("agent_audit", {})
@@ -285,27 +364,45 @@ def _extract_compliance_findings(findings: dict) -> dict:
     return flat
 
 
-def render(findings: dict, fmt: str = "markdown", report_file: str | None = None, profile: str | None = None) -> str:
+def render(
+    findings: dict,
+    fmt: str = "markdown",
+    report_file: str | None = None,
+    profile: str | None = None,
+    meta: dict | None = None,
+) -> str:
     """Render and print the final report. Returns the overall severity.
+
+    ``meta`` carries scan-level context (target, credentials label, skipped
+    modules); it is shown in JSON/Markdown and never contains credential values.
 
     For ``fmt == "json"`` stdout carries only the JSON document; decorations
     go to stderr so the output can be piped to a parser.
     """
-    sev = _severity(findings)
+    sev, reasons = _severity_with_reasons(findings)
+    meta = meta or {}
+    cov = coverage(findings, meta.get("skipped"))
     console = Console(stderr=True) if fmt == "json" else globals()["console"]
     console.rule("[cyan]Module 6 — Compliance Report[/cyan]")
 
     # Build compliance section if a profile is provided
     compliance_result: dict = {}
+    na: list[dict] = []
     if profile:
         flat_findings = _extract_compliance_findings(findings)
         compliance_result = run_compliance_export(flat_findings, profile=profile)
+        na = not_assessed_findings(flat_findings, profile=profile)
 
     if fmt == "json":
         output_data = dict(findings)
         if compliance_result:
-            output_data["compliance"] = render_compliance_json(compliance_result)
+            output_data["compliance"] = render_compliance_json(compliance_result, na)
         output_data["overall_severity"] = sev
+        output_data["reasons"] = reasons
+        output_data["coverage"] = cov["coverage"]
+        output_data["coverage_reasons"] = cov["reasons"]
+        if meta:
+            output_data["scan"] = {k: v for k, v in meta.items() if k != "skipped"}
         print(json.dumps(output_data, indent=2, default=str))
     elif fmt == "html":
         html_content = _render_html(findings)
@@ -313,13 +410,13 @@ def render(findings: dict, fmt: str = "markdown", report_file: str | None = None
         out_path.write_text(html_content, encoding="utf-8")
         console.print(f"[green]HTML report saved to:[/green] {out_path.resolve()}")
         if compliance_result:
-            console.print(render_compliance_markdown(compliance_result))
+            console.print(render_compliance_markdown(compliance_result, na))
     else:
         # Default: Markdown
-        md = _render_markdown(findings)
+        md = _render_markdown(findings, cov, meta)
         console.print(md)
         if compliance_result:
-            console.print(render_compliance_markdown(compliance_result))
+            console.print(render_compliance_markdown(compliance_result, na))
 
     color = {"CRITICAL": "red", "HIGH": "orange1", "MEDIUM": "yellow", "LOW": "green"}.get(sev, "white")
     console.print(Panel.fit(
