@@ -18,14 +18,13 @@ from __future__ import annotations
 FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
     "EU AI Act": {
         "auth_posture": {
-            "control_id": "Art. 13",
+            "control_id": "Art. 15",
             "description": (
-                "Transparency and provision of information to users — "
-                "unauthenticated API access undermines user transparency and accountability."
+                "Accuracy, robustness, and cybersecurity — unauthenticated API access "
+                "is an unmitigated cybersecurity risk for the AI system."
             ),
             "remediation": (
-                "Enable Ollama authentication via OLLAMA_API_KEYS env var "
-                "or place a reverse proxy with auth in front of Ollama."
+                "Ollama has no built-in API key enforcement. Place a reverse proxy (Caddy, nginx) with bearer token or basic auth in front of Ollama, and bind Ollama to loopback only (OLLAMA_HOST=http://127.0.0.1:<internal-port>)."
             ),
         },
         "tls": {
@@ -84,10 +83,10 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "injection_surface": {
-            "control_id": "Art. 13",
+            "control_id": "Art. 15",
             "description": (
-                "Transparency — "
-                "a large injection surface reduces trust in AI outputs and complicates auditing."
+                "Accuracy, robustness, and cybersecurity — "
+                "a large injection surface is an unmitigated cybersecurity risk that weakens AI system robustness."
             ),
             "remediation": (
                 "Sanitize all user-supplied inputs before they reach the model context window; "
@@ -98,7 +97,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
 
     "NIST AI RMF": {
         "auth_posture": {
-            "control_id": "GV-1.1",
+            "control_id": "GV.1.1",
             "description": (
                 "Govern: Policies and processes for AI risk are established — "
                 "unauthenticated access is an unmitigated governance gap."
@@ -109,7 +108,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "tls": {
-            "control_id": "MS-2.5",
+            "control_id": "MS.2.5",
             "description": (
                 "Manage: AI system risks are addressed — "
                 "plaintext transport is an unmitigated data-in-transit risk."
@@ -120,7 +119,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "ssrf": {
-            "control_id": "MS-2.6",
+            "control_id": "MS.2.6",
             "description": (
                 "Manage: Identified risks are prioritised — "
                 "SSRF is a high-priority, exploitable risk requiring urgent treatment."
@@ -131,7 +130,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "template_injection": {
-            "control_id": "MP-2.3",
+            "control_id": "MP.2.3",
             "description": (
                 "Map: AI risk is mapped to context — "
                 "template injection is a supply-chain/data-integrity risk requiring contextual mapping."
@@ -142,7 +141,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "tool_schema": {
-            "control_id": "GV-6.2",
+            "control_id": "GV.6.2",
             "description": (
                 "Govern: Accountability mechanisms — "
                 "overly permissive tool schemas lack accountability boundaries."
@@ -153,7 +152,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "inter_agent_trust": {
-            "control_id": "GV-6.2",
+            "control_id": "GV.6.2",
             "description": (
                 "Govern: Accountability mechanisms — "
                 "implicit agent trust breaks accountability chains across system boundaries."
@@ -164,7 +163,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "injection_surface": {
-            "control_id": "MP-2.3",
+            "control_id": "MP.2.3",
             "description": (
                 "Map: AI risk is mapped to context — "
                 "broad injection surface is a mapped risk requiring active mitigation."
@@ -211,10 +210,10 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "template_injection": {
-            "control_id": "§164.312(a)(2)",
+            "control_id": "§164.312(b)",
             "description": (
-                "Audit Controls — "
-                "injected templates can disable or spoof audit logging of PHI access events."
+                "Audit Controls — injected templates can disable or spoof "
+                "audit logging of PHI access events."
             ),
             "remediation": (
                 "Validate model templates and verify audit log integrity; "

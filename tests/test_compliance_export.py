@@ -86,17 +86,17 @@ def test_unknown_profile_raises():
 
 
 def test_vulnerable_auth_posture_eu_ai_act():
-    """VULNERABLE auth_posture → EU AI Act hit with Art. 13."""
+    """VULNERABLE auth_posture → EU AI Act hit with Art. 15."""
     result = run_compliance_export({"auth_posture": "VULNERABLE"}, profile="general")
     eu_hits = result["EU AI Act"]
-    assert any(h["control_id"] == "Art. 13" and h["finding"] == "auth_posture" for h in eu_hits)
+    assert any(h["control_id"] == "Art. 15" and h["finding"] == "auth_posture" for h in eu_hits)
 
 
 def test_vulnerable_auth_posture_nist():
-    """VULNERABLE auth_posture → NIST AI RMF hit with GV-1.1."""
+    """VULNERABLE auth_posture → NIST AI RMF hit with GV.1.1."""
     result = run_compliance_export({"auth_posture": "VULNERABLE"}, profile="general")
     nist_hits = result["NIST AI RMF"]
-    assert any(h["control_id"] == "GV-1.1" and h["finding"] == "auth_posture" for h in nist_hits)
+    assert any(h["control_id"] == "GV.1.1" and h["finding"] == "auth_posture" for h in nist_hits)
 
 
 def test_vulnerable_auth_posture_hipaa():
@@ -201,8 +201,8 @@ def test_render_markdown_contains_control_id():
     """Markdown output must include the control ID for a triggered finding."""
     result = run_compliance_export({"auth_posture": "VULNERABLE"}, profile="general")
     md = render_compliance_markdown(result)
-    assert "Art. 13" in md
-    assert "GV-1.1" in md
+    assert "Art. 15" in md
+    assert "GV.1.1" in md
 
 
 def test_render_markdown_contains_compliance_section_header():
