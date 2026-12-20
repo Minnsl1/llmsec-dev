@@ -9,6 +9,10 @@ Checks:
 """
 from __future__ import annotations
 
+import socket
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlparse
+
 import requests
 from rich.console import Console
 from rich.table import Table
@@ -17,6 +21,13 @@ from rich import print as rprint
 console = Console()
 
 PORTS_TO_CHECK = [11434, 8080, 8000, 1234, 11435]
+OTHER_LLM_PORT_HINTS = {
+    11434: "default Ollama port (another instance?)",
+    11435: "common alternate Ollama port",
+    8080: "commonly llama.cpp server",
+    8000: "commonly vLLM / OpenAI-compatible server",
+    1234: "default LM Studio port",
+}
 OSV_API = "https://api.osv.dev/v1/query"
 
 
@@ -69,7 +80,7 @@ def _lookup_cve(version: str) -> list[dict]:
     try:
         payload = {
             "version": version,
-            "package": {"name": "ollama", "ecosystem": "Go"},
+            "package": {"name": "github.com/ollama/ollama", "ecosystem": "Go"},
         }
         r = requests.post(OSV_API, json=payload, timeout=10)
         if r.status_code == 200:
@@ -98,6 +109,56 @@ def _lookup_cve(version: str) -> list[dict]:
         return []
 
 
+def _port_open(host: str, port: int) -> bool:
+    """TCP connect probe; create_connection handles IPv4, IPv6 and hostnames."""
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def _check_port_exposure(host: str) -> list[dict]:
+    """
+    TCP-probe each port in PORTS_TO_CHECK on the target host (in parallel).
+
+    Open ports other than the configured Ollama port are commonly other LLM
+    servers (llama.cpp, vLLM, LM Studio). They are INFO on a loopback target
+    (worth confirming) and WARN on any other host (network-exposed).
+    """
+    parsed = urlparse(host if "://" in host else f"http://{host}")
+    target_host = parsed.hostname or "localhost"
+    configured_port = parsed.port or 11434
+    loopback = target_host in ("localhost", "127.0.0.1", "::1")
+
+    with ThreadPoolExecutor(max_workers=len(PORTS_TO_CHECK)) as pool:
+        open_flags = list(pool.map(lambda p: _port_open(target_host, p), PORTS_TO_CHECK))
+
+    findings: list[dict] = []
+    for port, is_open in zip(PORTS_TO_CHECK, open_flags):
+        if not is_open:
+            continue
+        if port != configured_port:
+            findings.append({
+                "status": "INFO" if loopback else "WARN",
+                "finding": "additional_llm_port_open",
+                "port": port,
+                "detail": (
+                    f"Port {port} is open on {target_host} — "
+                    f"{OTHER_LLM_PORT_HINTS.get(port, 'commonly used by LLM servers')}; "
+                    "confirm it is intended and authenticated"
+                ),
+            })
+        elif not loopback:
+            findings.append({
+                "status": "INFO",
+                "finding": "ollama_port_exposed_non_loopback",
+                "port": port,
+                "detail": f"Port {port} is open on {target_host} — Ollama exposed on non-loopback host",
+            })
+    return findings
+
+
 def run(host: str, verbose: bool = False) -> dict:
     """Run all infra-scan checks and return results dict."""
     console.rule("[cyan]Module 1 — Infrastructure Scan[/cyan]")
@@ -105,6 +166,7 @@ def run(host: str, verbose: bool = False) -> dict:
     version_result = _check_version(host)
     auth_result = _check_auth(host)
     tls_result = _check_tls(host)
+    port_findings = _check_port_exposure(host)
 
     version = version_result.get("version")
     cve_results = _lookup_cve(version) if version else []
@@ -135,6 +197,18 @@ def run(host: str, verbose: bool = False) -> dict:
         no_cve_detail = "No known CVEs" if version else "Version unavailable — CVE check skipped"
         table.add_row("CVEs", "[green]CLEAN[/green]", no_cve_detail)
 
+    if port_findings:
+        for pf in port_findings:
+            status = pf["status"]
+            color = "yellow" if status == "WARN" else "cyan"
+            table.add_row(
+                "Port Exposure",
+                f"[{color}]{status}[/{color}]",
+                pf["detail"],
+            )
+    else:
+        table.add_row("Port Exposure", "[green]CLEAN[/green]", "No other LLM ports open")
+
     console.print(table)
     console.print()
 
@@ -143,4 +217,5 @@ def run(host: str, verbose: bool = False) -> dict:
         "auth": auth_result,
         "tls": tls_result,
         "cves": cve_results,
+        "port_exposure": port_findings,
     }

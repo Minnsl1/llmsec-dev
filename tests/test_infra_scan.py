@@ -19,7 +19,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from ollama_scan.modules.infra_scan import _check_auth, _check_tls, _check_version, _lookup_cve
+from ollama_scan.modules.infra_scan import (
+    _check_auth,
+    _check_port_exposure,
+    _check_tls,
+    _check_version,
+    _lookup_cve,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -141,3 +147,37 @@ def test_lookup_cve_osv_found():
     assert len(result) == 1
     assert result[0]["id"] == "GHSA-test-0001-xxxx"
     assert result[0]["summary"] == "Remote code execution in ollama"
+
+
+# ---------------------------------------------------------------------------
+# _check_port_exposure
+# ---------------------------------------------------------------------------
+
+
+def _open_ports(*ports):
+    return lambda host, port: port in ports
+
+
+def test_port_exposure_clean():
+    with patch("ollama_scan.modules.infra_scan._port_open", side_effect=_open_ports(11434)):
+        assert _check_port_exposure("http://localhost:11434") == []
+
+
+def test_port_exposure_other_port_loopback_is_info():
+    with patch("ollama_scan.modules.infra_scan._port_open", side_effect=_open_ports(11434, 8080)):
+        findings = _check_port_exposure("http://localhost:11434")
+    assert [(f["port"], f["status"]) for f in findings] == [(8080, "INFO")]
+
+
+def test_port_exposure_other_port_remote_is_warn():
+    with patch("ollama_scan.modules.infra_scan._port_open", side_effect=_open_ports(11434, 8000)):
+        findings = _check_port_exposure("http://10.0.0.5:11434")
+    statuses = {f["port"]: f["status"] for f in findings}
+    assert statuses == {11434: "INFO", 8000: "WARN"}
+
+
+def test_port_exposure_ipv6_host_uses_hostname():
+    with patch("ollama_scan.modules.infra_scan._port_open", return_value=False) as mock_open:
+        _check_port_exposure("http://[::1]:11434")
+    assert all(call.args[0] == "::1" for call in mock_open.call_args_list)
+
