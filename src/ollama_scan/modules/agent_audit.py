@@ -38,9 +38,12 @@ DELEGATION_KEYWORDS = {
 VALIDATION_KEYWORDS = {"verify", "validate", "authenticate"}
 
 # Keywords suggesting external content ingestion (injection surface)
+# Note: broad single-word terms like "web", "url", "http" are intentionally
+# excluded — they fire on nearly every system prompt. Use specific phrases only.
 INGESTION_KEYWORDS = {
     "search", "fetch", "browse", "read file", "retrieve", "rag",
-    "web", "url", "http",
+    "browse the web", "fetch url", "retrieve url", "fetch http",
+    "download from", "scrape",
 }
 
 

@@ -3,8 +3,7 @@ Module 3 — SSRF Exposure Testing (Read-Only Safe)
 
 Checks:
 - /api/pull URL injection in `name` field (safe loopback callback)
-- /api/push URL injection test
-- Documents CVE-2026-5530 exploitability status
+- CVE-2026-5530 SSRF exploitability status (behavioral, not version-gated)
 """
 from __future__ import annotations
 
@@ -22,6 +21,10 @@ SSRF_SAFE_PAYLOADS = [
 ]
 
 
+# This probe validates the SSRF attack surface described in CVE-2026-5530.
+# Note: check is behavioral (tests actual SSRF response), not version-gated.
+# Applies to Ollama versions prior to the fix; behavior-based detection
+# catches unpatched instances regardless of reported version.
 def _probe_pull_endpoint(host: str, payload: str) -> dict:
     """
     Test if /api/pull resolves arbitrary URLs in the `name` field.

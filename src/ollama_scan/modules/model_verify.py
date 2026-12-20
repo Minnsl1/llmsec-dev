@@ -52,7 +52,7 @@ def _list_local_models(host: str) -> list[dict]:
 def _get_model_info(host: str, model_name: str) -> dict | None:
     """Get model manifest/details from /api/show."""
     try:
-        r = requests.post(f"{host}/api/show", json={"name": model_name}, timeout=10)
+        r = requests.post(f"{host}/api/show", json={"model": model_name}, timeout=10)
         if r.status_code == 200:
             return r.json()
         return None
@@ -135,6 +135,11 @@ def _check_model_integrity(model: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
+# NOTE: This lookup queries the OSV PyPI ecosystem for Ollama model names.
+# Ollama models are GGUF weight files, not Python packages — this will return
+# no results for all standard Ollama models. Retained for forward compatibility
+# only (in case model-specific CVE tracking emerges). Do not interpret empty
+# results as "no vulnerabilities found."
 def _lookup_model_cve(model_name: str) -> list[dict]:
     """
     Query OSV.dev for CVEs associated with a model's base name.
@@ -249,7 +254,11 @@ def run(host: str, verbose: bool = False) -> dict:
                 vulns[0]["summary"][:60] if vulns[0]["summary"] else vulns[0]["id"],
             )
         else:
-            cve_table.add_row(name, "[green]No known CVEs[/green]", "OSV query returned clean")
+            cve_table.add_row(
+                name,
+                "[green]No CVEs found[/green]",
+                "No CVEs found in PyPI index (note: Ollama models are not tracked in PyPI CVE databases)",
+            )
 
     console.print(cve_table)
     console.print()
