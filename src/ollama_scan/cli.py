@@ -36,7 +36,7 @@ def _target_unreachable(infra: dict) -> bool:
 
 def _banner():
     console.print(Panel.fit(
-        "[bold cyan]ollama-scan[/bold cyan]  [dim]v1.0.2[/dim]\n"
+        "[bold cyan]ollama-scan[/bold cyan]  [dim]v1.0.3[/dim]\n"
         "[dim]LLM Infrastructure Security Scanner[/dim]",
         border_style="cyan",
     ))
