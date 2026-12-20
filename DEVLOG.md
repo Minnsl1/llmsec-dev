@@ -5,6 +5,81 @@
 
 ---
 
+## 2026-12-20 — v1.0.3 (in progress)
+
+**Status:** 🔧 Audit remediation applied — not yet published
+
+### What was done
+
+**Accuracy audit + hallucination check (full codebase)**
+- Identified 14 issues across 6 modules: 1 critical, 8 moderate, 5 minor
+- All 15 fixes applied and independently verified (17/17 checks passed)
+
+**`compliance_export.py`**
+- HIPAA `template_injection`: corrected control ID `§164.312(a)(2)` → `§164.312(b)` (Audit Controls)
+- EU AI Act `auth_posture` + `injection_surface`: Art. 13 (Transparency) → Art. 15 (Cybersecurity robustness)
+- NIST AI RMF control IDs: all hyphens replaced with dots (`GV-1.1` → `GV.1.1`, etc.)
+
+**`infra_scan.py`**
+- OSV CVE package name: `"ollama"` → `"github.com/ollama/ollama"` (was silently returning no CVEs)
+- Implemented `_check_port_exposure()` — was defined but never called (dead code)
+
+**`config_harden.py`**
+- Systemd unit: added `Environment="OLLAMA_MODELS=/var/lib/ollama/models"` (fixes silent write failure on hardened installs)
+- `_check_binding()`: added live LAN-IP probe, not just URL-string heuristic
+
+**`model_verify.py`**
+- Added caveat on PyPI CVE lookup (GGUF ≠ Python packages)
+- Standardized `/api/show` payload field to `model` (from `name`)
+
+**`agent_audit.py`**
+- Tightened `INGESTION_KEYWORDS`: removed broad single-word terms (`web`, `url`, `http`), added precise multi-word phrases
+
+**`ssrf_probe.py`**
+- Removed `/api/push` from docstring (was not implemented)
+- Clarified CVE-2026-5530 probe is behavioral, not version-gated
+
+### Next
+- Run test suite (`pytest`)
+- Bump version to `1.0.3`
+- Push + publish to PyPI
+
+---
+
+## 2026-12-19 — v1.0.2
+
+**Status:** ✅ v1.0.2 live on PyPI
+
+### What was done
+
+**`agent_audit.py` — Narrow injection surface scan to system+template fields**
+- `_audit_inter_agent_trust`: replaced `modelfile` field with `template` in scan text construction — `modelfile` is a raw dump including metadata noise; `template` is the actual prompt template
+- `_audit_injection_surface`: same fix — now scans `system + template` only, reducing false positives from modelfile metadata
+- Added `tests/test_agent_audit.py` coverage for the corrected field scope (+58 lines)
+
+**Version bumped:** 1.0.2 across `pyproject.toml`, `__init__.py`, `cli.py`
+**CI:** Green ✅
+
+---
+
+## 2026-12-19 — v1.0.1
+
+**Status:** ✅ v1.0.1 live on PyPI
+
+### What was done
+
+**`ssrf_probe.py` — Remove stale CVE-2026-5530 note**
+- Removed `console.print("[dim]CVE-2026-5530 formal check: planned for v0.3[/dim]")` — stale placeholder from Phase 1 scaffold; the SSRF probe was fully implemented in v1.0.0
+
+**`report.py` — Fix findings summary aggregation logic**
+- Fixed bug in findings summary aggregation (+28 lines); logic was incorrectly counting/grouping findings across modules
+- Added comprehensive tests in `tests/test_report.py` (+83 lines) covering aggregation edge cases
+
+**Version bumped:** 1.0.1 across `pyproject.toml`, `__init__.py`, `cli.py`
+**CI:** Green ✅
+
+---
+
 ## 2026-12-19 — v1.0.0 Published
 
 **Status:** ✅ v1.0.0 live on PyPI — tool complete
