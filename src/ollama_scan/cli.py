@@ -1,6 +1,9 @@
 """
 ollama-scan CLI — LLM infrastructure security scanner.
 """
+import contextlib
+import sys
+
 import typer
 from rich.console import Console
 from rich.panel import Panel
@@ -15,6 +18,20 @@ app = typer.Typer(
 )
 
 console = Console()
+
+_FORMATS = ("markdown", "json", "html")
+# Severity ordering for --fail-on; "never" disables severity-based failure.
+_SEVERITY_RANK = {"LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
+EXIT_FINDINGS = 1
+EXIT_UNREACHABLE = 2
+
+
+def _target_unreachable(infra: dict) -> bool:
+    """True when the infra module could not talk to Ollama at all."""
+    return (
+        infra.get("version", {}).get("status") == "unreachable"
+        and infra.get("auth", {}).get("status") == "unreachable"
+    )
 
 
 def _banner():
@@ -32,31 +49,49 @@ def scan(
     report_file: str = typer.Option(None, "--report-file", "-f", help="Output file path (used with --output html)."),
     skip: list[str] = typer.Option([], "--skip", help="Skip a module: infra | model | ssrf | agent | harden"),
     profile: str = typer.Option("general", "--profile", "-p", help="Compliance profile: general | healthcare | enterprise | all"),
+    fail_on: str = typer.Option("high", "--fail-on", help="Exit 1 if overall severity is at least: low | medium | high | critical | never"),
 ):
     """
     Run a full security scan of a local Ollama instance.
+
+    Exit codes: 0 = below --fail-on threshold, 1 = findings at/above it,
+    2 = target unreachable (nothing was scanned).
     """
-    _banner()
-    console.print(f"[bold]Target:[/bold] {host}\n")
+    if output not in _FORMATS:
+        raise typer.BadParameter(f"must be one of: {', '.join(_FORMATS)}", param_hint="--output")
+    fail_on = fail_on.lower()
+    if fail_on != "never" and fail_on.upper() not in _SEVERITY_RANK:
+        raise typer.BadParameter("must be one of: low, medium, high, critical, never", param_hint="--fail-on")
 
     results = {}
 
-    if "infra" not in skip:
-        results["infra_scan"] = infra_scan.run(host)
+    # In JSON mode stdout must carry only the document: module/banner output goes to stderr.
+    with contextlib.redirect_stdout(sys.stderr) if output == "json" else contextlib.nullcontext():
+        _banner()
+        console.print(f"[bold]Target:[/bold] {host}\n")
 
-    if "model" not in skip:
-        results["model_verify"] = model_verify.run(host)
+        if "infra" not in skip:
+            results["infra_scan"] = infra_scan.run(host)
+            if _target_unreachable(results["infra_scan"]):
+                console.print(f"[bold red]✗ Could not reach Ollama at {host} — nothing scanned.[/bold red]")
+                raise typer.Exit(EXIT_UNREACHABLE)
 
-    if "ssrf" not in skip:
-        results["ssrf_probe"] = ssrf_probe.run(host)
+        if "model" not in skip:
+            results["model_verify"] = model_verify.run(host)
 
-    if "agent" not in skip:
-        results["agent_audit"] = agent_audit.run(host)
+        if "ssrf" not in skip:
+            results["ssrf_probe"] = ssrf_probe.run(host)
 
-    if "harden" not in skip:
-        results["config_harden"] = config_harden.run(host)
+        if "agent" not in skip:
+            results["agent_audit"] = agent_audit.run(host)
 
-    report.render(results, fmt=output, report_file=report_file, profile=profile)
+        if "harden" not in skip:
+            results["config_harden"] = config_harden.run(host)
+
+    severity = report.render(results, fmt=output, report_file=report_file, profile=profile)
+
+    if fail_on != "never" and _SEVERITY_RANK[severity] >= _SEVERITY_RANK[fail_on.upper()]:
+        raise typer.Exit(EXIT_FINDINGS)
 
 
 @app.command("infra")

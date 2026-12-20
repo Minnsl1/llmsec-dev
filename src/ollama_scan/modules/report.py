@@ -81,6 +81,8 @@ def _severity(findings: dict) -> str:
         vulns.append("CRITICAL")
     if findings.get("infra_scan", {}).get("tls", {}).get("status") == "WARN":
         vulns.append("MEDIUM")
+    if any(p.get("status") == "WARN" for p in findings.get("infra_scan", {}).get("port_exposure", [])):
+        vulns.append("MEDIUM")
     if any(p.get("result") == "VULNERABLE" for p in findings.get("ssrf_probe", {}).get("probes", [])):
         vulns.append("HIGH")
     if findings.get("model_verify", {}).get("findings"):
@@ -283,8 +285,14 @@ def _extract_compliance_findings(findings: dict) -> dict:
     return flat
 
 
-def render(findings: dict, fmt: str = "markdown", report_file: str | None = None, profile: str | None = None) -> None:
-    """Render and print the final report."""
+def render(findings: dict, fmt: str = "markdown", report_file: str | None = None, profile: str | None = None) -> str:
+    """Render and print the final report. Returns the overall severity.
+
+    For ``fmt == "json"`` stdout carries only the JSON document; decorations
+    go to stderr so the output can be piped to a parser.
+    """
+    sev = _severity(findings)
+    console = Console(stderr=True) if fmt == "json" else globals()["console"]
     console.rule("[cyan]Module 6 — Compliance Report[/cyan]")
 
     # Build compliance section if a profile is provided
@@ -297,7 +305,8 @@ def render(findings: dict, fmt: str = "markdown", report_file: str | None = None
         output_data = dict(findings)
         if compliance_result:
             output_data["compliance"] = render_compliance_json(compliance_result)
-        console.print_json(json.dumps(output_data, indent=2, default=str))
+        output_data["overall_severity"] = sev
+        print(json.dumps(output_data, indent=2, default=str))
     elif fmt == "html":
         html_content = _render_html(findings)
         out_path = Path(report_file) if report_file else Path("ollama-scan-report.html")
@@ -312,10 +321,10 @@ def render(findings: dict, fmt: str = "markdown", report_file: str | None = None
         if compliance_result:
             console.print(render_compliance_markdown(compliance_result))
 
-    sev = _severity(findings)
     color = {"CRITICAL": "red", "HIGH": "orange1", "MEDIUM": "yellow", "LOW": "green"}.get(sev, "white")
     console.print(Panel.fit(
         f"[bold {color}]Overall Severity: {sev}[/bold {color}]",
         border_style=color,
     ))
     console.print()
+    return sev
