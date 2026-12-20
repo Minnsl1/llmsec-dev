@@ -7,7 +7,7 @@
 
 ## 2026-12-20 — v1.0.3 (in progress)
 
-**Status:** 🔧 Audit remediation applied — not yet published
+**Status:** 🔧 Audit remediation + sanity-check fixes applied, 108 tests passing — version not yet bumped, not yet published
 
 ### What was done
 
@@ -39,9 +39,43 @@
 - Removed `/api/push` from docstring (was not implemented)
 - Clarified CVE-2026-5530 probe is behavioral, not version-gated
 
+**Sanity-check fixes (code review pass)**
+
+`config_harden.py`
+- `_check_binding()` now parses the host with `urlparse` instead of substring matching (`http://evil.com/localhost` no longer reads as loopback)
+- LAN-IP probe runs only for loopback targets; remote targets return `unknown` (previously probed the *scanner's* LAN IP and reported on the wrong machine)
+- Skips the probe when the hostname resolves to a loopback alias (e.g. `127.0.1.1`)
+
+`infra_scan.py`
+- `_check_port_exposure()` reworked: parallel probes, IPv6/hostname-safe (`socket.create_connection`), findings use `status` so the report picks them up
+- Other open LLM ports are `INFO` on loopback targets, `WARN` on remote hosts (was always `WARN`, noisy on dev machines); per-port hints (llama.cpp, vLLM, LM Studio)
+
+`cli.py` / `report.py`
+- Unreachable target now stops the scan with exit code `2` (previously reported "loopback (safe)" and MEDIUM)
+- New `--fail-on low|medium|high|critical|never` (default `high`): exit `1` when overall severity meets the threshold
+- `--output json` writes only the JSON document to stdout (banner/tables go to stderr); adds `overall_severity`
+- `--output` and `--fail-on` values validated; `report.render()` returns the severity
+- Port-exposure `WARN` now contributes MEDIUM to overall severity
+
+**Tests:** 91 → 108 (`tests/test_cli.py` added; new cases for binding, port exposure)
+
+**Repo hygiene**
+- Untracked committed pytest/uv scratch files under `.openclaw/`
+- Added `.gitattributes` (`* text=auto eol=lf`) to stop CRLF churn
+- Work split into logical commits
+
+**Behaviour change:** default `--fail-on high` means scans with HIGH/CRITICAL findings now exit `1`. Use `--fail-on never` for the old always-0 behaviour.
+
+### Known / not yet addressed
+- `model_verify._lookup_model_cve` queries the OSV PyPI ecosystem (never matches Ollama models) and sends model names to a third party — candidate for removal
+- SSRF probe POSTs to `/api/pull`; "read-only" wording in README/Show HN should be softened, and the `"dial"` substring signal validated against a real instance
+- Systemd template: `RestrictAddressFamilies` comment claims loopback-only (it isn't); `ReadWritePaths` is redundant
+- NIST AI RMF ID format (`GV.1.1`) unverified against NIST notation
+- Version string duplicated in `pyproject.toml`, `__init__.py`, `cli.py`; `requires-python >=3.14` is restrictive
+
 ### Next
-- Run test suite (`pytest`)
-- Bump version to `1.0.3`
+- Bump version to `1.0.3` (`pyproject.toml`, `__init__.py`, `cli.py`, `uv.lock`)
+- Validate against a real vulnerable and a hardened Ollama instance
 - Push + publish to PyPI
 
 ---
