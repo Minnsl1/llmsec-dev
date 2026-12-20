@@ -5,9 +5,9 @@
 
 ---
 
-## 2026-12-20 — v1.0.3 (in progress)
+## 2026-12-20 — v1.0.3
 
-**Status:** 🔧 Audit remediation + sanity-check fixes applied, 108 tests passing — version not yet bumped, not yet published
+**Status:** ✅ v1.0.3 live on PyPI, tagged `v1.0.3`, 108 tests passing, CI green
 
 ### What was done
 
@@ -74,9 +74,10 @@
 - Version string duplicated in `pyproject.toml`, `__init__.py`, `cli.py`; `requires-python >=3.14` is restrictive
 
 ### Next
-- Bump version to `1.0.3` (`pyproject.toml`, `__init__.py`, `cli.py`, `uv.lock`)
 - Validate against a real vulnerable and a hardened Ollama instance
-- Push + publish to PyPI
+- Address the "Known / not yet addressed" items above (candidates for v1.0.4)
+
+**Release:** version bumped to `1.0.3` across `pyproject.toml`, `__init__.py`, `cli.py`, `uv.lock`; pushed to `main`; published to PyPI; tagged `v1.0.3`.
 
 ---
 
