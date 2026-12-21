@@ -138,7 +138,28 @@ _TOOLS_KEY = re.compile(r'"(?:tools|functions)"\s*:\s*(?=\[)')
 _JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*(?:"|\Z)|[{}]', re.DOTALL)  # a string (to the end if unclosed) or a brace
 _COLON = re.compile(r"\s*:\s*")
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"', re.DOTALL)
+_NEST_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*(?:"|\Z)|[\[\]{}]', re.DOTALL)
 _decoder = json.JSONDecoder()
+
+
+def _nests_too_deep(text: str, start: int) -> bool:
+    """
+    True if the value starting at ``text[start]`` opens more than MAX_SCHEMA_DEPTH
+    levels before it closes. Counted from the characters, strings skipped, so the
+    answer does not depend on how deep the JSON parser can go on this platform.
+    """
+    depth = 0
+    for match in _NEST_TOKEN.finditer(text, start):
+        token = match.group()
+        if token in "[{":
+            depth += 1
+            if depth > MAX_SCHEMA_DEPTH:
+                return True
+        elif token in "]}":
+            depth -= 1
+            if depth <= 0:
+                return False
+    return False
 
 
 def _standalone_names(text: str) -> list[str]:
@@ -214,17 +235,18 @@ def _extract_tool_names(text: str, problems: list[str] | None = None) -> list[st
     for match in _TOOLS_KEY.finditer(text):
         if match.start() < resume:  # inside a list that was already read
             continue
-        try:
-            tools_list, resume = _decoder.raw_decode(text, match.end())
-        except RecursionError:
+        if _nests_too_deep(text, match.end()):
             problems.append(TOO_DEEP)
-        except ValueError:
-            problems.append(UNPARSEABLE)
         else:
-            if _too_deep(tools_list):
+            try:
+                tools_list, resume = _decoder.raw_decode(text, match.end())
+            except RecursionError:
                 problems.append(TOO_DEEP)
-            _walk_items(tools_list)
-            continue
+            except ValueError:
+                problems.append(UNPARSEABLE)
+            else:
+                _walk_items(tools_list)
+                continue
         failures += 1
         if failures >= MAX_LIST_FAILURES:
             problems.append(UNPARSEABLE)

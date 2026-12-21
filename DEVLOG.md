@@ -7,7 +7,7 @@
 
 ## 2026-12-21 — v1.2.3
 
-**Status:** version bumped, not tagged or published, awaiting audit
+**Status:** version bumped, not tagged or published, awaiting audit. 615 tests passing on Windows (528 in v1.2.2); of the 87 new ones, 72 fail on v1.2.2
 
 **A hostile model could hide a tool from the agent audit in every earlier version (1.2.2 and before).** A tool list whose schema had arrays nested more than three levels deep (counting the `tools` array), or one with `[` or `]` inside a description string, was not matched at all, so a `bash` or `exec` tool in it was never seen and the model read as clean. The agent audit now parses the list as JSON from its opening bracket, so nesting depth and brackets in strings no longer matter. If you scan models you do not control, re-run the agent audit with 1.2.3.
 

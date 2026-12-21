@@ -6,6 +6,7 @@ or odd text cannot stall the scan, errors name the real cause, and a malformed
 from __future__ import annotations
 
 import json
+import re
 import time
 
 import pytest
@@ -19,6 +20,12 @@ from ollama_scan.modules.agent_audit import MAX_SCHEMA_DEPTH, TOO_DEEP, _extract
 from tests.test_v121_audit import _isolate, _json, _ollama, _reply, raw_server  # noqa: F401
 
 runner = CliRunner()
+
+
+def plain(result) -> str:
+    """Output without colour codes (CI forces colour), box-drawing or line breaks, so phrases can be matched."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    return " ".join(re.sub(r"[\u2500-\u257f]", " ", text).split())
 
 
 def extract(text):
@@ -186,9 +193,9 @@ SECRET = "tok\u2019en-SECRET"
 def _only_one_cause(result, cause, *, not_cause=("malformed redirect",)):
     _no_traceback(result)
     assert result.exit_code == 2, result.output
-    assert cause in result.output, result.output
+    assert cause in plain(result), result.output
     for text in not_cause:
-        assert text not in result.output
+        assert text not in plain(result)
 
 
 def test_non_latin1_bearer_token_is_reported_as_a_credential_problem(raw_server):
@@ -251,7 +258,7 @@ def test_malformed_host_is_a_usage_error_without_traceback(host):
     result = scan(host)
     _no_traceback(result)
     assert result.exit_code == 2, result.output
-    assert "--host" in result.output
+    assert "--host" in plain(result)
     assert "SECRET" not in result.output
 
 
@@ -259,7 +266,7 @@ def test_malformed_host_is_a_usage_error_without_traceback(host):
 def test_every_subcommand_validates_the_host(command):
     result = runner.invoke(app, [command, "--host", "http://[bad"])
     _no_traceback(result)
-    assert result.exit_code == 2 and "--host" in result.output
+    assert result.exit_code == 2 and "--host" in plain(result)
 
 
 @pytest.mark.parametrize("host, expected", [
