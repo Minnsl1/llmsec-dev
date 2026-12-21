@@ -92,7 +92,7 @@ def _resolve_headers(host, header, bearer_token, bearer_token_env, allow_insecur
 
 def _banner():
     console.print(Panel.fit(
-        "[bold cyan]ollama-scan[/bold cyan]  [dim]v1.1.0[/dim]\n"
+        "[bold cyan]ollama-scan[/bold cyan]  [dim]v1.1.1[/dim]\n"
         "[dim]LLM Infrastructure Security Scanner[/dim]",
         border_style="cyan",
     ))

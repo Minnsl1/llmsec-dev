@@ -5,6 +5,24 @@
 
 ---
 
+## 2026-12-20 — v1.1.1
+
+**Status:** ✅ 257 tests passing; version bumped, not yet tagged/published
+
+Fixes from the live v1.1.0 test (brief #2: `llmsec-claude-code-brief-2-v1.1.1-2026-12-20`). Incident: Caddy bound all interfaces but matched only Host `127.0.0.1`, so any other Host got **200 + empty body** and the scanner called it an unauthenticated Ollama.
+
+- **B1** 200 with a non-Ollama body (empty/HTML/non-JSON/JSON without `models`/`version`) → `challenge: "unexpected"`, status `unknown`, never VULNERABLE/CRITICAL
+- **B2** All `.json()` calls go through `target.safe_json`; no parser text in output
+- **B3** `report.module_assessment` is the single source for summary table, coverage, compliance and JSON (`module_status`). No data → Not assessed; no models/no running models → Not applicable; both make coverage `partial`
+- **B4** TLS consumes scope (plaintext + beyond/unknown = WARN); Scope row carries `severity`
+- **B5** `cve_check` / `port_exposure_check` NOT_ASSESSED instead of CLEAN
+- **B6** Remediation is OS-aware and uses observed ports (no baked-in 11435)
+- Tests: `tests/test_v111.py` (stdlib fixture servers); three old tests updated to return real tags JSON for "open" cases
+
+**Deferred to v1.2.0:** B7 hostname-inconsistency check, G1 scenario matrix, G2 proxy snippets, G3 Docker/WSL research, G4 posture docs. Scope decision: Ollama-only (llama.cpp/LM Studio/vLLM not supported).
+
+---
+
 ## 2026-12-20 — v1.1.0
 
 **Status:** ✅ 201 tests passing; version bumped, not yet published to PyPI/tagged

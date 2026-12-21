@@ -54,7 +54,11 @@ def _fetch_running_models(host: str, headers: dict | None = None) -> tuple[list[
     try:
         r = requests.get(f"{host}/api/ps", timeout=5, **target.req_kwargs(headers))
         if r.status_code == 200:
-            return [m.get("name", "unknown") for m in r.json().get("models", [])], None
+            data, why = target.parse_ollama(r, "models", list)
+            if why:
+                return [], {"challenge": "unexpected", "status_code": 200,
+                            "detail": target.unexpected_detail(r, "/api/ps", why)}
+            return [m.get("name", "unknown") for m in data["models"] if isinstance(m, dict)], None
         if target.is_challenged(r):
             return [], target.challenge_evidence(r)
         return [], None
@@ -74,7 +78,8 @@ def _get_model_info(host: str, model: str, headers: dict | None = None) -> dict:
             f"{host}/api/show", json={"model": model}, timeout=5, **target.req_kwargs(headers)
         )
         if r.status_code == 200:
-            return r.json()
+            data, why = target.safe_json(r)
+            return data if isinstance(data, dict) else {}
         return {}
     except Exception:
         return {}
@@ -276,6 +281,14 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     console.rule("[cyan]Module 4 — Agentic Workflow Audit[/cyan]")
 
     running, challenge = _fetch_running_models(host, headers)
+    if challenge and challenge.get("challenge") == "unexpected":
+        reason = challenge["detail"]
+        console.print(f"[yellow]Not assessed — {reason}.[/yellow]\n")
+        na = {"status": target.NOT_ASSESSED, "detail": reason, "per_model": {}}
+        return {
+            "status": target.NOT_ASSESSED, "reason": reason, "running_models": [],
+            "tool_audit": dict(na), "inter_agent_trust": dict(na), "injection_surface": dict(na),
+        }
     if challenge:
         reason = f"target challenged (HTTP {challenge['status_code']}) and no accepted credential"
         console.print(
@@ -355,6 +368,15 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     console.print(table)
     console.print()
 
+    if not running:
+        return {
+            "status": target.NOT_APPLICABLE,
+            "reason": "No running models; agent checks not applicable",
+            "running_models": running,
+            "tool_audit": tool_audit,
+            "inter_agent_trust": inter_agent,
+            "injection_surface": injection,
+        }
     return {
         "running_models": running,
         "tool_audit": tool_audit,

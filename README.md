@@ -29,8 +29,13 @@ to OWASP LLM Top 10 2026.
 Retrieves the Ollama version and queries OSV.dev for known CVEs. Checks
 authentication posture (does `/api/tags` respond without credentials, and how
 far beyond loopback is the port reachable?) and transport security (TLS vs.
-plaintext HTTP, rated by target scope). A 401/403 is reported as a protected
-(*challenged*) endpoint, not an error.
+plaintext HTTP, rated by target scope: plaintext is a warning whenever the
+port is reachable beyond loopback). A 401/403 is reported as a protected
+(*challenged*) endpoint, not an error. A 200 whose body is not recognisably
+Ollama (empty, HTML, non-JSON, or JSON without `models`/`version`) is reported
+as *unexpected* — never as an unauthenticated Ollama — and the target is
+**Not assessed**. A CVE check without a readable version is **Not assessed**,
+not clean.
 
 **Module 2 — Model Integrity**
 Scans GGUF modelfile templates for injection patterns. On first run, records
@@ -56,14 +61,21 @@ model and checks (reported as **Not assessed** if the target requires credential
 **Module 5 — Config Hardening**
 Reports the observed bind scope (an upper bound, not proof of external
 reachability) and outputs a hardened systemd unit, a Caddy bearer-auth reverse
-proxy config fronting a loopback-only Ollama (`127.0.0.1:11435`), UFW rules, and
-a Windows note.
+proxy config fronting a loopback-only Ollama, UFW rules, and Windows/macOS
+notes. Guidance follows the OS of a loopback target (Linux, Windows or macOS
+blocks only); for a remote target the OS is unknown, so Linux and Windows
+guidance are both shown. Ports come from the observed target: the proxy uses
+the scanned port and the upstream example is the next port up — any free
+loopback port works.
 
 **Module 6 — Report**
 Aggregates all findings, maps to OWASP LLM Top 10 2026 with severity scoring
 (CRITICAL / HIGH / MEDIUM / LOW) with the reasons behind it, reports scan
 `coverage` (`full` / `partial`), and optionally exports a compliance report.
-Compliance output lists unassessed checks explicitly so an empty "triggered
+A module that had nothing to assess (no models loaded) or got no usable data
+shows as *Not assessed* / *Not applicable* — never OK — and makes coverage
+`partial`; the summary table, coverage, compliance and JSON all share one
+decision. Compliance output lists unassessed checks explicitly so an empty "triggered
 controls" list is never read as compliant.
 
 ## Install
@@ -181,7 +193,8 @@ Overall Severity: CRITICAL
 ```
 
 JSON output (`--output json`) also carries `overall_severity`, `reasons`,
-`coverage` / `coverage_reasons`, and a `scan` block (`target`, `credentials`:
+`coverage` / `coverage_reasons`, a per-module `module_status`
+(`issues`, `assessment`: `full` | `partial` | `none` | `na`, `reason`), and a `scan` block (`target`, `credentials`:
 `supplied` | `none`). stdout is pure JSON; decoration goes to stderr.
 
 ## Compliance Export

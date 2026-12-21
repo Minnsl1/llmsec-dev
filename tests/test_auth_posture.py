@@ -117,13 +117,13 @@ def test_cli_unreachable_message_names_target_and_kind():
     (None, "WARN"),
 ])
 def test_open_endpoint_classified_by_scope(scope, status):
-    with patch("ollama_scan.modules.infra_scan.requests.get", return_value=_resp(200)):
+    with patch("ollama_scan.modules.infra_scan.requests.get", return_value=_resp(200, json_body={"models": []})):
         out = _check_auth("http://localhost:11435", scope=scope)
     assert out["status"] == status
 
 
 def test_open_loopback_only_has_finding_key_and_bypass_note():
-    with patch("ollama_scan.modules.infra_scan.requests.get", return_value=_resp(200)):
+    with patch("ollama_scan.modules.infra_scan.requests.get", return_value=_resp(200, json_body={"models": []})):
         out = _check_auth("http://localhost:11435", scope="loopback_only")
     assert out["finding"] == "unauthenticated_loopback_only"
     assert "bypass" in out["detail"]

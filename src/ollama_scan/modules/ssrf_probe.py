@@ -57,8 +57,8 @@ def _probe_pull_endpoint(host: str, payload: str, headers: dict | None = None) -
         return {"result": "WARN", "detail": "Request timed out — may indicate outbound attempt", "payload": payload}
     except requests.ConnectionError:
         return {"result": "unreachable", "detail": "Could not reach Ollama", "payload": payload}
-    except Exception as e:
-        return {"result": "error", "detail": str(e), "payload": payload}
+    except Exception:
+        return {"result": "error", "detail": "unexpected error while probing /api/pull", "payload": payload}
 
 
 def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
@@ -91,4 +91,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     if all_results and all(p["result"] == target.NOT_ASSESSED for p in all_results):
         out["status"] = target.NOT_ASSESSED
         out["reason"] = "target challenged and no accepted credential"
+    elif all_results and not any(p["result"] in ("ok", "VULNERABLE", "WARN") for p in all_results):
+        out["status"] = target.NOT_ASSESSED
+        out["reason"] = "no probe produced a usable result (all unknown, unreachable or errored)"
     return out

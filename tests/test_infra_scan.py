@@ -51,6 +51,7 @@ def test_check_auth_vulnerable():
     """HTTP 200 on /api/tags → status is 'VULNERABLE'."""
     mock_resp = MagicMock()
     mock_resp.status_code = 200
+    mock_resp.json.return_value = {"models": []}
     with patch("ollama_scan.modules.infra_scan.requests.get", return_value=mock_resp):
         result = _check_auth("http://127.0.0.1:11434", scope="beyond_loopback")
     assert result["status"] == "VULNERABLE"

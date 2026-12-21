@@ -261,3 +261,56 @@ def credentials_label(headers: dict | None) -> str:
 
 def is_challenged(response) -> bool:
     return getattr(response, "status_code", None) in CHALLENGE_STATUSES
+
+
+# ---------------------------------------------------------------------------
+# Response validation: is this actually Ollama?
+# ---------------------------------------------------------------------------
+
+NOT_APPLICABLE = "NOT_APPLICABLE"
+
+
+def safe_json(response):
+    """Decode a response body as JSON. Returns ``(data, None)`` or ``(None, reason)``.
+
+    Never raises and never leaks the parser's message: an empty body and a
+    non-JSON body each get a plain-language reason.
+    """
+    try:
+        return response.json(), None
+    except ValueError:
+        return None, "empty body" if _body_len(response) == 0 else "response is not valid JSON"
+    except Exception:
+        return None, "response could not be read"
+
+
+def _body_len(response) -> int:
+    try:
+        return len(response.content or b"")
+    except Exception:
+        return -1
+
+
+def unexpected_detail(response, what: str, reason: str) -> str:
+    """Human detail for a 200 whose body is not Ollama (no parser text, no body content)."""
+    headers = getattr(response, "headers", None) or {}
+    server = headers.get("Server")
+    parts = [f"len={_body_len(response)}"]
+    if isinstance(server, str) and server:
+        parts.append(f"Server: {server}")
+    return f"HTTP {response.status_code} but {what} is not an Ollama response ({reason}; {', '.join(parts)})"
+
+
+def parse_ollama(response, key: str, kind: type):
+    """Validate a 200 body as an Ollama response with ``key`` of type ``kind``.
+
+    Returns ``(data, None)`` when valid, else ``(None, reason)``.
+    """
+    data, err = safe_json(response)
+    if err:
+        return None, err
+    if not isinstance(data, dict):
+        return None, "JSON body is not an object"
+    if not isinstance(data.get(key), kind):
+        return None, f"JSON body has no '{key}' {kind.__name__}"
+    return data, None

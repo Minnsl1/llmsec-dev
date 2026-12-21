@@ -95,13 +95,14 @@ def _severity_with_reasons(findings: dict) -> tuple[str, list[str]]:
         hits.append(("MEDIUM", auth.get("detail") or "authentication posture needs review"))
     # Exposure beyond loopback is only a finding when auth is not verified as enforced.
     exposed = binding.get("status") == "VULNERABLE" or scope == "beyond_loopback"
-    if exposed and auth_status != "ok" and auth_status != "VULNERABLE":
+    unexpected = auth.get("challenge") == "unexpected"  # answered, but not as Ollama: nothing to rate
+    if exposed and auth_status != "ok" and auth_status != "VULNERABLE" and not unexpected:
         hits.append((
             "CRITICAL" if binding.get("status") == "VULNERABLE" and not auth_status else "HIGH",
             "port is exposed beyond loopback and authentication is not verified",
         ))
     if infra.get("tls", {}).get("status") == "WARN":
-        hits.append(("MEDIUM", "plaintext HTTP to a non-loopback target"))
+        hits.append(("MEDIUM", "plaintext HTTP while the port is reachable beyond loopback"))
     if any(p.get("status") == "WARN" for p in infra.get("port_exposure", [])):
         hits.append(("MEDIUM", "additional LLM ports open on a non-loopback host"))
     if any(p.get("result") == "VULNERABLE" for p in findings.get("ssrf_probe", {}).get("probes", [])):
@@ -136,11 +137,57 @@ def _module_not_assessed(data) -> bool:
     return False
 
 
-def _module_label(data) -> str:
+# Assessment levels, independent of whether issues were found:
+#   full | partial (some sub-checks not assessed) | none | na (nothing to assess)
+_UNUSABLE_AUTH = ("unknown", "unreachable", "error")
+_DEFAULT_NONE_REASON = "target requires credentials"
+
+
+def _guess_name(data) -> str | None:
+    if isinstance(data, dict):
+        if "auth" in data and "version" in data:
+            return "infra_scan"
+        if "probes" in data:
+            return "ssrf_probe"
+    return None
+
+
+def module_assessment(data, name: str | None = None) -> tuple[str, str]:
+    """``(level, reason)`` — the one place that decides whether a module assessed the target."""
+    name = name or _guess_name(data)
+    if not isinstance(data, dict):
+        return "full", ""
+    status = str(data.get("status", "")).upper()
+    if status == "NOT_APPLICABLE":
+        return "na", data.get("reason") or "nothing to assess"
+    if status == "NOT_ASSESSED":
+        return "none", data.get("reason") or _DEFAULT_NONE_REASON
+    if name == "infra_scan":
+        auth = data.get("auth", {})
+        if auth.get("challenge") == "unexpected" or auth.get("status") in _UNUSABLE_AUTH:
+            return "none", auth.get("detail") or "target did not give a usable answer"
+        if _module_not_assessed(data):
+            return "partial", "some checks could not run (e.g. CVE lookup needs a readable version)"
+        return "full", ""
+    if name == "ssrf_probe":
+        probes = data.get("probes", [])
+        if probes and not any(p.get("result") in ("ok", "VULNERABLE", "WARN") for p in probes):
+            return "none", "no probe produced a usable result"
+    if _module_not_assessed(data):
+        return "none", _DEFAULT_NONE_REASON
+    return "full", ""
+
+
+def _module_label(data, name: str | None = None) -> str:
     if _module_has_issues(data):
         return "⚠ Issues Found"
-    if _module_not_assessed(data):
+    level, reason = module_assessment(data, name)
+    if level == "none":
         return "➖ Not assessed"
+    if level == "na":
+        return f"➖ Not applicable — {reason}"
+    if level == "partial":
+        return "◐ Partially assessed"
     return "✅ OK"
 
 
@@ -149,11 +196,25 @@ def coverage(findings: dict, skipped: list[str] | None = None) -> dict:
     reasons: list[str] = []
     for name in MODULE_KEYS:
         if name in findings:
-            if _module_not_assessed(findings[name]):
-                reasons.append(f"{name}: not assessed (target requires credentials)")
+            level, why = module_assessment(findings[name], name)
+            if level == "none":
+                reasons.append(f"{name}: not assessed ({why})")
+            elif level == "na":
+                reasons.append(f"{name}: not applicable ({why})")
+            elif level == "partial":
+                reasons.append(f"{name}: partially assessed ({why})")
         else:
             reasons.append(f"{name}: skipped")
     return {"coverage": "partial" if reasons else "full", "reasons": reasons}
+
+
+def module_status(findings: dict) -> dict:
+    """Per-module ``{"issues", "assessment", "reason"}`` for the JSON output."""
+    out = {}
+    for name, data in findings.items():
+        level, why = module_assessment(data, name)
+        out[name] = {"issues": _module_has_issues(data), "assessment": level, "reason": why}
+    return out
 
 
 def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None = None) -> str:
@@ -176,7 +237,7 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
     ]
 
     for module, data in findings.items():
-        lines.append(f"| {module} | {_module_label(data)} |")
+        lines.append(f"| {module} | {_module_label(data, module)} |")
 
     lines += [
         "",
@@ -193,7 +254,7 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
     return "\n".join(lines)
 
 
-def _render_html(findings: dict) -> str:
+def _render_html(findings: dict, cov: dict | None = None) -> str:
     """Generate a self-contained HTML report."""
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     sev = _severity(findings)
@@ -208,8 +269,8 @@ def _render_html(findings: dict) -> str:
     module_rows = ""
     for module, data in findings.items():
         has_issues = _module_has_issues(data)
-        icon = _module_label(data)
-        color = "#e74c3c" if has_issues else ("#f39c12" if _module_not_assessed(data) else "#2ecc71")
+        icon = _module_label(data, module)
+        color = "#e74c3c" if has_issues else ("#2ecc71" if module_assessment(data, module)[0] == "full" else "#f39c12")
         style = f'style="color:{color}"'
         module_rows += f"<tr><td>{module}</td><td {style}>{icon}</td></tr>\n"
 
@@ -252,6 +313,11 @@ def _render_html(findings: dict) -> str:
         </table>
         """
 
+    coverage_html = ""
+    if cov:
+        detail = "; ".join(cov["reasons"])
+        coverage_html = f"<p><strong>Coverage:</strong> {cov['coverage']}" + (f" — {detail}" if detail else "") + "</p>"
+
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -276,6 +342,7 @@ def _render_html(findings: dict) -> str:
   <h1>🔐 ollama-scan Security Report</h1>
   <p><strong>Generated:</strong> {now}</p>
   <p><strong>Overall Severity:</strong> <span class="badge">{sev}</span></p>
+  {coverage_html}
 
   <h2>Findings Summary</h2>
   <table>
@@ -313,7 +380,8 @@ def _extract_compliance_findings(findings: dict) -> dict:
     binding = findings.get("config_harden", {}).get("binding", {})
     scope = findings.get("infra_scan", {}).get("auth", {}).get("scope") or binding.get("scope")
     exposed = binding.get("status") == "VULNERABLE" or scope == "beyond_loopback"
-    if exposed and auth_status.lower() != "ok":
+    unexpected = findings.get("infra_scan", {}).get("auth", {}).get("challenge") == "unexpected"
+    if exposed and auth_status.lower() != "ok" and not unexpected:
         flat["network_exposure"] = "WARN"
 
     # tls — from infra_scan
@@ -361,6 +429,22 @@ def _extract_compliance_findings(findings: dict) -> dict:
         if inj_status:
             flat["injection_surface"] = inj_status.upper()
 
+    # Modules that assessed nothing report NOT_ASSESSED here, matching the summary table and coverage.
+    keys_by_module = {
+        "infra_scan": ("auth_posture",),
+        "model_verify": ("template_injection",),
+        "ssrf_probe": ("ssrf",),
+        "agent_audit": ("tool_schema", "inter_agent_trust", "injection_surface"),
+    }
+    for name, keys in keys_by_module.items():
+        if name not in findings:
+            continue
+        level, _ = module_assessment(findings[name], name)
+        for key in keys:
+            if level in ("none", "na") and (key in flat or name != "infra_scan"):
+                flat[key] = "NOT_ASSESSED"
+            elif flat.get(key) == "SKIPPED":
+                flat[key] = "NOT_ASSESSED"
     return flat
 
 
@@ -401,11 +485,12 @@ def render(
         output_data["reasons"] = reasons
         output_data["coverage"] = cov["coverage"]
         output_data["coverage_reasons"] = cov["reasons"]
+        output_data["module_status"] = module_status(findings)
         if meta:
             output_data["scan"] = {k: v for k, v in meta.items() if k != "skipped"}
         print(json.dumps(output_data, indent=2, default=str))
     elif fmt == "html":
-        html_content = _render_html(findings)
+        html_content = _render_html(findings, cov)
         out_path = Path(report_file) if report_file else Path("ollama-scan-report.html")
         out_path.write_text(html_content, encoding="utf-8")
         console.print(f"[green]HTML report saved to:[/green] {out_path.resolve()}")

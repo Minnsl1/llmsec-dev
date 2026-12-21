@@ -24,7 +24,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
                 "an inference API reachable beyond the local host widens the attack surface."
             ),
             "remediation": (
-                "Bind Ollama to loopback on an internal port (OLLAMA_HOST=127.0.0.1:11435) and expose only "
+                "Bind Ollama to loopback on an internal port (OLLAMA_HOST=127.0.0.1:<internal-port>) and expose only "
                 "an authenticated reverse proxy; restrict the proxy port with a host firewall."
             ),
         },

@@ -45,7 +45,11 @@ def _fetch_models(host: str, headers: dict | None = None) -> tuple[list[dict], d
     try:
         r = requests.get(f"{host}/api/tags", timeout=5, **target.req_kwargs(headers))
         if r.status_code == 200:
-            return r.json().get("models", []), None
+            data, why = target.parse_ollama(r, "models", list)
+            if why:
+                return [], {"challenge": "unexpected", "status_code": 200,
+                            "detail": target.unexpected_detail(r, "/api/tags", why)}
+            return [m for m in data["models"] if isinstance(m, dict)], None
         if target.is_challenged(r):
             return [], target.challenge_evidence(r)
         return [], None
@@ -65,7 +69,8 @@ def _get_model_info(host: str, model_name: str, headers: dict | None = None) -> 
             f"{host}/api/show", json={"model": model_name}, timeout=10, **target.req_kwargs(headers)
         )
         if r.status_code == 200:
-            return r.json()
+            data, why = target.safe_json(r)
+            return data if isinstance(data, dict) else None
         return None
     except Exception:
         return None
@@ -165,7 +170,10 @@ def _lookup_model_cve(model_name: str) -> list[dict]:
         payload = {"package": {"name": base_name, "ecosystem": "PyPI"}}
         r = requests.post(OSV_API, json=payload, timeout=8)
         if r.status_code == 200:
-            vulns = r.json().get("vulns", [])
+            data, why = target.safe_json(r)
+            if why or not isinstance(data, dict):
+                return []
+            vulns = data.get("vulns", []) or []
             return [
                 {
                     "id": v.get("id", "UNKNOWN"),
@@ -197,6 +205,13 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     console.rule("[cyan]Module 2 — Model Integrity[/cyan]")
 
     models, challenge = _fetch_models(host, headers)
+    if challenge and challenge.get("challenge") == "unexpected":
+        console.print(f"[yellow]Not assessed — {challenge['detail']}.[/yellow]\n")
+        return {
+            "status": target.NOT_ASSESSED,
+            "reason": challenge["detail"],
+            "models": [], "findings": [], "sha256_results": [], "cve_results": [],
+        }
     if challenge:
         console.print(
             f"[yellow]Not assessed — {host_label(host)} requires credentials "
@@ -209,8 +224,12 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
             **{k: v for k, v in challenge.items() if k != "challenge"},
         }
     if not models:
-        console.print("[yellow]No models found or Ollama unreachable.[/yellow]\n")
-        return {"models": [], "findings": [], "sha256_results": [], "cve_results": []}
+        console.print("[yellow]No models present (or Ollama unreachable); model checks not applicable.[/yellow]\n")
+        return {
+            "status": target.NOT_APPLICABLE,
+            "reason": "No models present; model checks not applicable",
+            "models": [], "findings": [], "sha256_results": [], "cve_results": [],
+        }
 
     injection_findings: list[dict] = []
     sha256_results: list[dict] = []

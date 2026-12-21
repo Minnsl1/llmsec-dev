@@ -49,8 +49,11 @@ def _check_version(host: str, headers: dict | None = None) -> dict:
     try:
         r = requests.get(f"{host}/api/version", timeout=5, **target.req_kwargs(headers))
         if r.status_code == 200:
-            version = r.json().get("version", "unknown")
-            return {"status": "ok", "version": version}
+            data, why = target.parse_ollama(r, "version", str)
+            if why:
+                return {"status": "unknown", "version": None, "challenge": "unexpected",
+                        "detail": target.unexpected_detail(r, "/api/version", why)}
+            return {"status": "ok", "version": data["version"]}
         if target.is_challenged(r):
             return {"status": "challenged", "version": None, **target.challenge_evidence(r)}
         return {"status": "error", "version": None, "detail": f"HTTP {r.status_code}"}
@@ -58,8 +61,8 @@ def _check_version(host: str, headers: dict | None = None) -> dict:
         # A read timeout means the peer accepted the connection but never
         # answered; nothing is assessable there, so it counts as unreachable.
         return _unreachable(e, host, version=None)
-    except Exception as e:
-        return {"status": "error", "version": None, "detail": str(e)}
+    except Exception:
+        return {"status": "error", "version": None, "detail": "unexpected error while reading /api/version"}
 
 
 def _get_tags(host: str, headers: dict | None = None):
@@ -83,6 +86,10 @@ def _check_auth(host: str, headers: dict | None = None, scope: str | None = None
     try:
         r = _get_tags(host)
         if r.status_code == 200:
+            _, why = target.parse_ollama(r, "models", list)
+            if why:
+                return {**base, "status": "unknown", "status_code": 200, "challenge": "unexpected",
+                        "detail": target.unexpected_detail(r, "/api/tags", why)}
             return {**base, **_open_result(scope, r.status_code)}
         if target.is_challenged(r):
             return {**base, **_challenged_result(host, r, headers)}
@@ -90,8 +97,8 @@ def _check_auth(host: str, headers: dict | None = None, scope: str | None = None
                 "detail": f"HTTP {r.status_code}"}
     except (requests.ConnectionError, requests.Timeout) as e:
         return {**base, **_unreachable(e, host)}
-    except Exception as e:
-        return {**base, "status": "error", "detail": str(e)}
+    except Exception:
+        return {**base, "status": "error", "detail": "unexpected error while reading /api/tags"}
 
 
 def _open_result(scope: str, status_code: int) -> dict:
@@ -170,10 +177,21 @@ def _negative_control(host: str) -> str:
     return "passed" if target.is_challenged(r) else "failed"
 
 
-def _check_tls(host: str) -> dict:
-    """Flag plaintext (HTTP) inference API; INFO when the target is loopback."""
+def _check_tls(host: str, scope: str | None = None) -> dict:
+    """
+    Flag plaintext (HTTP) inference API.
+
+    INFO only when traffic really stays on this machine: a loopback target
+    whose port is bound to loopback only. A plaintext port that is reachable
+    beyond loopback (or whose scope is unknown) is WARN even when the scan
+    itself went via localhost.
+    """
     if host.startswith("http://"):
         if target.is_loopback_host(target.hostname_of(host)):
+            if scope == target.SCOPE_BEYOND:
+                return {"status": "WARN", "detail": "Plaintext HTTP and the port is reachable beyond loopback — no TLS on the network path"}
+            if scope == target.SCOPE_UNKNOWN:
+                return {"status": "WARN", "detail": "Plaintext HTTP to a loopback target, but the port's network scope is unknown"}
             return {"status": "INFO", "detail": "Plaintext HTTP to a loopback target — traffic stays on this machine"}
         return {"status": "WARN", "detail": "API is on plaintext HTTP — no TLS"}
     elif host.startswith("https://"):
@@ -196,7 +214,10 @@ def _lookup_cve(version: str) -> list[dict]:
         }
         r = requests.post(OSV_API, json=payload, timeout=10)
         if r.status_code == 200:
-            vulns = r.json().get("vulns", [])
+            data, why = target.safe_json(r)
+            if why or not isinstance(data, dict):
+                return []
+            vulns = data.get("vulns", []) or []
             return [
                 {
                     "id": v.get("id", "UNKNOWN"),
@@ -279,10 +300,12 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     version_result = _check_version(host, headers)
     auth_result = _check_auth(host, headers, scope_info["scope"])
     auth_result["evidence"] = scope_info["evidence"]
-    tls_result = _check_tls(host)
+    tls_result = _check_tls(host, scope_info["scope"])
+    scope_info["severity"] = "INFO" if scope_info["scope"] == target.SCOPE_LOOPBACK else "WARN"
     port_findings = _check_port_exposure(host)
 
     version = version_result.get("version")
+    target_down = version_result["status"] == "unreachable" and auth_result["status"] == "unreachable"
     cve_results = _lookup_cve(version) if version else []
 
     # Display table
@@ -305,7 +328,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         _status_color(version_result["status"]),
         version or version_result.get("detail") or ("auth required" if version_result["status"] == "challenged" else "—"),
     )
-    table.add_row("Scope", "[cyan]INFO[/cyan]", f"{scope_info['scope']} — {scope_info['evidence']}")
+    table.add_row("Scope", _status_color(scope_info["severity"]), f"{scope_info['scope']} — {scope_info['evidence']}")
     table.add_row("Auth Posture", _status_color(auth_result["status"]), auth_result["detail"])
     table.add_row("TLS", _status_color(tls_result["status"]), tls_result["detail"])
 
@@ -315,8 +338,10 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         for cve in cve_results:
             table.add_row("", f"[red]{cve['id']}[/red]", cve["summary"][:80])
     else:
-        no_cve_detail = "No known CVEs" if version else "Version unavailable — CVE check skipped"
-        table.add_row("CVEs", "[green]CLEAN[/green]", no_cve_detail)
+        if version:
+            table.add_row("CVEs", "[green]CLEAN[/green]", "No known CVEs")
+        else:
+            table.add_row("CVEs", "[yellow]NOT_ASSESSED[/yellow]", "Version unavailable — CVE check skipped")
 
     if port_findings:
         for pf in port_findings:
@@ -328,12 +353,15 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
                 pf["detail"],
             )
     else:
-        table.add_row("Port Exposure", "[green]CLEAN[/green]", "No other LLM ports open")
+        if target_down:
+            table.add_row("Port Exposure", "[yellow]NOT_ASSESSED[/yellow]", "Target unreachable — port exposure not assessed")
+        else:
+            table.add_row("Port Exposure", "[green]CLEAN[/green]", "No other LLM ports open")
 
     console.print(table)
     console.print()
 
-    return {
+    result = {
         "version": version_result,
         "auth": auth_result,
         "tls": tls_result,
@@ -341,3 +369,8 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         "port_exposure": port_findings,
         "scope": scope_info,
     }
+    if not version and not cve_results:
+        result["cve_check"] = {"status": target.NOT_ASSESSED, "detail": "Version unavailable — CVE check skipped"}
+    if target_down and not port_findings:
+        result["port_exposure_check"] = {"status": target.NOT_ASSESSED, "detail": "Target unreachable — port exposure not assessed"}
+    return result
