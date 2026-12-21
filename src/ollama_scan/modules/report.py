@@ -138,11 +138,12 @@ def _severity_with_reasons(findings: dict) -> tuple[str, list[str]]:
     if affected:
         worst = max((a.get("severity", "MEDIUM") for a in affected), key=lambda s: _RANK.get(s, _RANK["MEDIUM"]))
         hit("infra_scan", worst, f"{len(affected)} advisories affect the detected Ollama version")
-    if len(advisories) > len(affected):
+    unverified = sum(1 for a in advisories if a.get("status") == "UNVERIFIED")
+    if unverified:
         hit(
             "infra_scan",
             "LOW",
-            f"{len(advisories) - len(affected)} advisories with no recorded fixed version (applicability unverified)",
+            f"{unverified} advisories with no recorded fixed version (applicability unverified)",
         )
     # Floor: a module shown as "Issues Found" never leaves the report at INFO.
     for name, data in findings.items():
@@ -335,7 +336,7 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
             aliases = f" ({', '.join(a['aliases'])})" if a.get("aliases") else ""
             lines.append(f"- {_md(a['id'] + aliases)} — {_md(a['status'])}: {_md(a.get('summary', ''))}")
             lines.append(f"  {_md(a.get('url', ''))}")
-        if any(a["status"] != "AFFECTED" for a in found):
+        if any(a["status"] == "UNVERIFIED" for a in found):
             lines += ["", "UNVERIFIED: the database records no fixed version, so whether this version is "
                           "affected is unknown. Check the upstream advisory."]
 
@@ -567,10 +568,12 @@ def _extract_compliance_findings(findings: dict) -> dict:
             flat["injection_surface"] = inj_status.upper()
 
     infra = findings.get("infra_scan", {})
-    if _advisories(infra):
-        affected = any(a.get("status") == "AFFECTED" for a in _advisories(infra))
-        flat["known_vulnerabilities"] = "WARN" if affected else "UNVERIFIED"
-    if infra.get("cve_check", {}).get("status") == "NOT_ASSESSED":
+    statuses = {a.get("status") for a in _advisories(infra)}
+    if "AFFECTED" in statuses:
+        flat["known_vulnerabilities"] = "WARN"
+    elif "UNVERIFIED" in statuses:
+        flat["known_vulnerabilities"] = "UNVERIFIED"
+    if "NOT_ASSESSED" in statuses or infra.get("cve_check", {}).get("status") == "NOT_ASSESSED":
         flat["cve_lookup"] = "NOT_ASSESSED"
     if infra.get("port_exposure_check", {}).get("status") == "NOT_ASSESSED":
         flat["port_exposure"] = "NOT_ASSESSED"
@@ -645,13 +648,13 @@ def render(
         out_path.write_text(html_content, encoding="utf-8")
         console.print("[green]HTML report saved to:[/green]", target.plain(out_path.resolve()))
         if compliance_result:
-            console.print(render_compliance_markdown(compliance_result, na, unmapped), markup=False, emoji=False)
+            console.print(render_compliance_markdown(compliance_result, na, unmapped), markup=False, emoji=False, soft_wrap=True)
     else:
         # Default: Markdown
         md = _render_markdown(findings, cov, meta)
-        console.print(md, markup=False, emoji=False)
+        console.print(md, markup=False, emoji=False, soft_wrap=True)
         if compliance_result:
-            console.print(render_compliance_markdown(compliance_result, na, unmapped), markup=False, emoji=False)
+            console.print(render_compliance_markdown(compliance_result, na, unmapped), markup=False, emoji=False, soft_wrap=True)
 
     color = {"CRITICAL": "red", "HIGH": "orange1", "MEDIUM": "yellow", "LOW": "green", "INFO": "cyan"}.get(sev, "white")
     console.print(Panel.fit(

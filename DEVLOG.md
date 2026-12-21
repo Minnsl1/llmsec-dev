@@ -9,6 +9,16 @@
 
 **Status:** version bumped, not tagged or published, awaiting audit
 
+> **Security note:** v1.2.0 and earlier could send netrc credentials to `api.osv.dev` and on the anonymous probe requests. Users with a netrc `default` entry may want to rotate that credential. This is fixed in v1.2.1.
+
+**Audit fixes (brief #6)**
+- A `Location` header that cannot be parsed crashed the scan; the target is now unreachable, "malformed redirect" (exit 2)
+- A tool schema nested more than 100 levels is `NOT_ASSESSED` for that model (a high-risk tool found in it still warns)
+- An `/api/show` reply with no `modelfile`, `template` or `system` text is `NOT_ASSESSED`; it had read as CLEAN with full coverage
+- An advisory with a non-object `package`, a non-ASCII version or a surrogate in its id is listed as `NOT_ASSESSED` instead of crashing the scan
+- An affected range with no events is `UNVERIFIED`; the advisory had been dropped
+- Long target text can no longer wrap into a forged severity line in console output
+
 **Security fix — upgrade from 1.2.0 and earlier**
 In 1.2.0 and earlier, `--output html` wrote target-supplied text (the `Server` header, model names) into the report unescaped, so a hostile target could run script when the report was opened. Treat HTML reports of untrusted hosts made with those versions as unsafe to open.
 

@@ -158,14 +158,37 @@ _FAILURE_PRIORITY = ("tls", "dns", "refused", "timeout")
 _REFUSED_ERRNOS = {111, 61, 10061}  # Linux, macOS, Windows
 
 
+class MalformedRedirect(requests.ConnectionError):
+    """A 3xx whose Location header cannot be parsed, so the exchange is unusable."""
+
+
+def send(call, url: str, **kwargs):
+    """
+    ``call(url, **kwargs)`` for any outbound request. requests parses the
+    Location header even when redirects are not followed, and a hostile one
+    raises a bare ValueError; that becomes :class:`MalformedRedirect` here.
+    """
+    try:
+        return call(url, **kwargs)
+    except requests.RequestException as e:
+        if not isinstance(e, requests.exceptions.InvalidURL):
+            raise
+        requests.Request("GET", url).prepare()  # a bad URL of our own raises again here
+        raise MalformedRedirect("malformed redirect") from None
+    except ValueError:
+        raise MalformedRedirect("malformed redirect") from None
+
+
 def classify_failure(exc: BaseException) -> str:
     """
     Name the kind of connection failure by walking the exception chain:
-    ``tls | dns | refused | timeout | other``.
+    ``redirect | tls | dns | refused | timeout | other``.
 
     ReadTimeout counts as ``timeout``: the peer accepted the connection but
     never answered, so nothing could be assessed there either.
     """
+    if isinstance(exc, MalformedRedirect):
+        return "redirect"
     kinds: set[str] = set()
     seen: set[int] = set()
     stack: list = [exc]
@@ -199,6 +222,7 @@ def failure_message(kind: str, host: str) -> str:
         "timeout": f"timed out — {h} did not answer",
         "tls": f"TLS/SSL error talking to {h}",
         "dns": f"could not resolve the hostname in {h}",
+        "redirect": f"malformed redirect: {h} sent a Location header that cannot be parsed",
     }.get(kind, f"connection to {h} failed")
 
 
@@ -378,6 +402,8 @@ def read_show(send) -> dict:
     for key in ("modelfile", "template", "system"):
         if data.get(key) is not None and not isinstance(data[key], str):
             raise Unreadable(f"/api/show: '{key}' is not text")
+    if not any(data.get(key) for key in ("modelfile", "template", "system")):
+        raise Unreadable("/api/show: show response missing modelfile")
     return data
 
 

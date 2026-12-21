@@ -47,7 +47,7 @@ def _unreachable(exc: Exception, host: str, **extra) -> dict:
 def _check_version(host: str, headers: dict | None = None) -> dict:
     """Detect Ollama version from /api/version endpoint."""
     try:
-        r = requests.get(f"{host}/api/version", timeout=5, **target.req_kwargs(host, headers))
+        r = target.send(requests.get, f"{host}/api/version", timeout=5, **target.req_kwargs(host, headers))
         if r.status_code == 200:
             data, why = target.parse_ollama(r, "version", str)
             if why:
@@ -71,7 +71,7 @@ def _check_version(host: str, headers: dict | None = None) -> dict:
 
 
 def _get_tags(host: str, headers: dict | None = None):
-    return requests.get(f"{host}/api/tags", timeout=5, **target.req_kwargs(host, headers))
+    return target.send(requests.get, f"{host}/api/tags", timeout=5, **target.req_kwargs(host, headers))
 
 
 def _check_auth(host: str, headers: dict | None = None, scope: str | None = None) -> dict:
@@ -289,7 +289,7 @@ LOOPBACK_NAMES = ("localhost", "127.0.0.1", "[::1]")
 
 def _anonymous_status(url: str) -> int | None:
     try:
-        return requests.get(url, timeout=3, **target.req_kwargs(url, None)).status_code
+        return target.send(requests.get, url, timeout=3, **target.req_kwargs(url, None)).status_code
     except requests.RequestException:
         return None
 
@@ -375,11 +375,15 @@ def run(host: str, verbose: bool = False, headers: dict | None = None, offline: 
 
     if cve_results:
         affected = sum(1 for c in cve_results if c["status"] == advisories.AFFECTED)
-        unverified = len(cve_results) - affected
-        label = "[bold red]AFFECTED[/bold red]" if affected else "[yellow]UNVERIFIED[/yellow]"
+        unverified = sum(1 for c in cve_results if c["status"] == advisories.UNVERIFIED)
+        unread = len(cve_results) - affected - unverified
+        label = ("[bold red]AFFECTED[/bold red]" if affected else
+                 "[yellow]UNVERIFIED[/yellow]" if unverified else "[yellow]NOT_ASSESSED[/yellow]")
         counts = [f"{affected} affecting this version"] if affected else []
         if unverified:
             counts.append(f"{unverified} with applicability unverified (no fixed version recorded)")
+        if unread:
+            counts.append(f"{unread} not assessed (malformed advisory data)")
         table.add_row("CVEs", label, "; ".join(counts))
         for cve in cve_results[:CONSOLE_ADVISORY_ROWS]:
             aliases = f" ({', '.join(cve['aliases'])})" if cve.get("aliases") else ""

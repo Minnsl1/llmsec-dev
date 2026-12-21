@@ -89,7 +89,7 @@ def _unreachable_message(host: str, infra: dict | None = None, kind: str | None 
 def _probe_reachable(host: str, headers: dict | None) -> str | None:
     """Light reachability probe for runs that skip the infra module. Returns a failure kind or None."""
     try:
-        requests.get(f"{host}/api/version", timeout=3, **target.req_kwargs(host, headers))
+        target.send(requests.get, f"{host}/api/version", timeout=3, **target.req_kwargs(host, headers))
         return None
     except (requests.ConnectionError, requests.Timeout) as e:
         return target.classify_failure(e)

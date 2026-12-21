@@ -34,8 +34,8 @@ def _probe_pull_endpoint(host: str, payload: str, headers: dict | None = None) -
     but the error message reveals whether Ollama attempted to resolve it.
     """
     try:
-        r = requests.post(
-            f"{host}/api/pull",
+        r = target.send(
+            requests.post, f"{host}/api/pull",
             json={"name": payload, "stream": False},
             timeout=5,
             **target.req_kwargs(host, headers),

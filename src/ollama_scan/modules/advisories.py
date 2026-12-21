@@ -18,6 +18,9 @@ PACKAGE = "github.com/ollama/ollama"
 
 AFFECTED = "AFFECTED"
 UNVERIFIED = "UNVERIFIED"
+NOT_ASSESSED = target.NOT_ASSESSED
+MALFORMED_NOTE = "malformed advisory data"
+NO_EVENTS_NOTE = "range has no events"
 UNVERIFIED_NOTE = (
     "affects all versions per Go vuln DB; no fixed version recorded — verify against the upstream advisory"
 )
@@ -85,13 +88,17 @@ def classify(vuln: dict, version: str) -> tuple[str, str] | None:
     statuses: list[tuple[str, str]] = []
     saw_range = False
     for affected in vuln.get("affected") or []:
-        if affected.get("package", {}).get("name") != PACKAGE:
+        package = affected.get("package", {})
+        if not isinstance(package, dict) or package.get("name") != PACKAGE:
             continue
         for rng in affected.get("ranges") or []:
             if rng.get("type") == "GIT":
                 continue
             saw_range = True
             events = rng.get("events") or []
+            if not any("introduced" in e for e in events):
+                statuses.append((UNVERIFIED, NO_EVENTS_NOTE))
+                continue
             status = _range_status(events, version)
             if status == AFFECTED:
                 return AFFECTED, "version is inside the affected range"
@@ -151,6 +158,23 @@ def _is_list_of(value, kind: type) -> bool:
     return value is None or (isinstance(value, list) and all(isinstance(item, kind) for item in value))
 
 
+def _is_malformed(vuln: dict) -> bool:
+    """
+    Defects confined to one advisory: it is reported as not assessed and the
+    others are still evaluated.
+    """
+    if any(0xD800 <= ord(c) <= 0xDFFF for c in vuln["id"]):
+        return True
+    for affected in vuln.get("affected") or []:
+        if "package" in affected and not isinstance(affected["package"], dict):
+            return True
+        for rng in affected.get("ranges") or []:
+            if rng.get("type") != "GIT" and not all(
+                    value.isascii() for event in rng.get("events") or [] for value in event.values()):
+                return True
+    return False
+
+
 def _require_shape(vuln: dict) -> None:
     """Refuse an advisory we would misread; skipping it would shorten the list."""
     ok = (
@@ -162,7 +186,7 @@ def _require_shape(vuln: dict) -> None:
         and _is_list_of(vuln.get("affected"), dict)
     )
     for affected in (vuln.get("affected") or []) if ok else []:
-        ok = ok and isinstance(affected.get("package") or {}, dict) and _is_list_of(affected.get("ranges"), dict)
+        ok = ok and _is_list_of(affected.get("ranges"), dict)
         for rng in (affected.get("ranges") or []) if ok else []:
             events = rng.get("events")
             ok = ok and _is_list_of(events, dict) and all(
@@ -174,7 +198,7 @@ def _require_shape(vuln: dict) -> None:
 def _fetch_page(payload: dict) -> dict:
     try:
         # No netrc, and no redirects (following one would read netrc again). Environment proxies apply.
-        response = requests.post(OSV_API, json=payload, timeout=10, auth=target.NO_NETRC, allow_redirects=False)
+        response = target.send(requests.post, OSV_API, json=payload, timeout=10, auth=target.NO_NETRC, allow_redirects=False)
     except requests.Timeout:
         raise CveLookupError("OSV lookup timed out") from None
     except requests.RequestException:
@@ -212,11 +236,22 @@ def lookup(version: str) -> list[dict]:
     out: list[dict] = []
     for vuln in vulns:
         _require_shape(vuln)
-        result = classify(vuln, version)
+        if _is_malformed(vuln):
+            try:
+                result = classify(vuln, version)
+            except ValueError:
+                result = None
+            # A match found in a sound entry stands; a bad id cannot be cited, so it does not.
+            if not result or result[0] != AFFECTED or target.clean(vuln["id"]) != vuln["id"]:
+                if vuln.get("withdrawn"):
+                    continue
+                result = NOT_ASSESSED, MALFORMED_NOTE
+        else:
+            result = classify(vuln, version)
         if not result:
             continue
         status, note = result
-        vid = vuln["id"]
+        vid = target.clean(vuln["id"])
         out.append({
             "id": vid,
             "status": status,
@@ -226,5 +261,5 @@ def lookup(version: str) -> list[dict]:
             "aliases": vuln.get("aliases") or [],
             "url": f"https://osv.dev/vulnerability/{quote(vid, safe='-._')}",
         })
-    out.sort(key=lambda a: a["status"] != AFFECTED)
+    out.sort(key=lambda a: (AFFECTED, UNVERIFIED, NOT_ASSESSED).index(a["status"]))
     return out

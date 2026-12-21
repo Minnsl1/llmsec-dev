@@ -52,7 +52,7 @@ INGESTION_KEYWORDS = {
 def _fetch_running_models(host: str, headers: dict | None = None) -> tuple[list[str], dict | None]:
     """Fetch /api/ps. Returns (names, challenge_evidence); evidence is set on HTTP 401/403."""
     try:
-        r = requests.get(f"{host}/api/ps", timeout=5, **target.req_kwargs(host, headers))
+        r = target.send(requests.get, f"{host}/api/ps", timeout=5, **target.req_kwargs(host, headers))
         if r.status_code == 200:
             data, why = target.parse_ollama(r, "models", list)
             if why:
@@ -78,8 +78,8 @@ def _get_running_models(host: str, headers: dict | None = None) -> list[str]:
 
 def _get_model_info(host: str, model: str, headers: dict | None = None) -> dict:
     """Fetch model details via POST /api/show. Raises ``target.Unreadable``."""
-    return target.read_show(lambda: requests.post(
-        f"{host}/api/show", json={"model": model}, timeout=5, **target.req_kwargs(host, headers)
+    return target.read_show(lambda: target.send(
+        requests.post, f"{host}/api/show", json={"model": model}, timeout=5, **target.req_kwargs(host, headers)
     ))
 
 
@@ -108,16 +108,36 @@ def _check_result(per_model: dict, failed: dict, total: int) -> dict:
     }
 
 
-def _extract_tool_names(text: str) -> list[str]:
+# Real tool schemas nest a handful of levels. A fixed limit, well under the
+# interpreter's, gives the same answer on every platform.
+MAX_SCHEMA_DEPTH = 100
+TOO_DEEP = "schema exceeds recursion limit"
+
+
+def _too_deep(value) -> bool:
+    """True if ``value`` nests past MAX_SCHEMA_DEPTH. Iterative, so it cannot recurse out."""
+    stack = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, (dict, list)):
+            if depth > MAX_SCHEMA_DEPTH:
+                return True
+            stack.extend((child, depth + 1) for child in (item.values() if isinstance(item, dict) else item))
+    return False
+
+
+def _extract_tool_names(text: str, problems: list[str] | None = None) -> list[str]:
     """
     Heuristic: scan text for embedded JSON tool/function schemas and extract tool names.
     Handles OpenAI-style tool definitions and simpler {"name": ..., "parameters": ...} forms.
+    Anything that could not be fully checked is appended to ``problems``.
     """
     if not text:
         return []
 
     names: list[str] = []
     seen: set[str] = set()
+    problems = [] if problems is None else problems
 
     def _add(n: str) -> None:
         if n and n not in seen:
@@ -146,7 +166,11 @@ def _extract_tool_names(text: str) -> list[str]:
         try:
             tools_list = json.loads(match.group(1))
             if isinstance(tools_list, list):
+                if _too_deep(tools_list):
+                    problems.append(TOO_DEEP)
                 _walk_items(tools_list)
+        except RecursionError:
+            problems.append(TOO_DEEP)
         except (json.JSONDecodeError, ValueError):
             pass
 
@@ -183,7 +207,12 @@ def _audit_tool_schema(host: str, models: list[str], headers: dict | None = None
             info.get("system", "") or "",
             info.get("template", "") or "",
         ])
-        tool_names = _extract_tool_names(text_to_scan)
+        problems: list[str] = []
+        tool_names = _extract_tool_names(text_to_scan, problems)
+        # A high-risk tool that was found still counts; the depth only rules out "clean".
+        if problems and not any(t.lower() in HIGH_RISK_TOOLS for t in tool_names):
+            failed[model] = {"status": target.NOT_ASSESSED, "detail": problems[0]}
+            continue
 
         if not tool_names:
             per_model[model] = {"status": "NO_TOOLS", "tools": []}
@@ -285,7 +314,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     running, challenge = _fetch_running_models(host, headers)
     if challenge and challenge.get("challenge") == "unexpected":
         reason = challenge["detail"]
-        console.print(target.plain(f"Not assessed — {reason}.\n", "yellow"))
+        console.print(target.plain(f"Not assessed — {reason}.\n", "yellow"), soft_wrap=True)
         na = {"status": target.NOT_ASSESSED, "detail": reason, "per_model": {}}
         return {
             "status": target.NOT_ASSESSED, "reason": reason, "running_models": [],
@@ -382,7 +411,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         if all(check["status"] == target.NOT_ASSESSED for check in (tool_audit, inter_agent, injection)) \
                 and len(unreadable) == len(set(running)):
             partial["status"] = target.NOT_ASSESSED
-        console.print(target.plain(f"Not assessed: {partial['reason']}\n", "yellow"))
+        console.print(target.plain(f"Not assessed: {partial['reason']}\n", "yellow"), soft_wrap=True)
 
     if not running:
         return {

@@ -41,7 +41,7 @@ INJECTION_PATTERNS = [
 def _fetch_models(host: str, headers: dict | None = None) -> tuple[list[dict], dict | None]:
     """Fetch /api/tags. Returns (models, challenge_evidence); evidence is set on HTTP 401/403."""
     try:
-        r = requests.get(f"{host}/api/tags", timeout=5, **target.req_kwargs(host, headers))
+        r = target.send(requests.get, f"{host}/api/tags", timeout=5, **target.req_kwargs(host, headers))
         if r.status_code == 200:
             data, why = target.parse_ollama(r, "models", list)
             if why:
@@ -68,8 +68,8 @@ def _list_local_models(host: str, headers: dict | None = None) -> list[dict]:
 
 def _get_model_info(host: str, model_name: str, headers: dict | None = None) -> dict:
     """Get model manifest/details from /api/show. Raises ``target.Unreadable``."""
-    return target.read_show(lambda: requests.post(
-        f"{host}/api/show", json={"model": model_name}, timeout=10, **target.req_kwargs(host, headers)
+    return target.read_show(lambda: target.send(
+        requests.post, f"{host}/api/show", json={"model": model_name}, timeout=10, **target.req_kwargs(host, headers)
     ))
 
 
@@ -158,7 +158,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
 
     models, challenge = _fetch_models(host, headers)
     if challenge and challenge.get("challenge") == "unexpected":
-        console.print(target.plain(f"Not assessed — {challenge['detail']}.\n", "yellow"))
+        console.print(target.plain(f"Not assessed — {challenge['detail']}.\n", "yellow"), soft_wrap=True)
         return {
             "status": target.NOT_ASSESSED,
             "reason": challenge["detail"],
@@ -245,7 +245,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         partial = {"unreadable": unreadable, "reason": target.unreadable_summary(unreadable, len(models))}
         if len(unreadable) == len(models):
             partial["status"] = target.NOT_ASSESSED
-        console.print(target.plain(f"Templates not assessed: {partial['reason']}\n", "yellow"))
+        console.print(target.plain(f"Templates not assessed: {partial['reason']}\n", "yellow"), soft_wrap=True)
 
     return {
         **partial,
