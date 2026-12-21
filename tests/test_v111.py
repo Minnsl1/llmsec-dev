@@ -661,3 +661,26 @@ def test_redirect_is_flagged_as_likely_auth_front_end():
         out = infra_scan._check_auth("http://h:11434", scope="beyond_loopback")
     assert out["status"] == "unknown" and out["challenge"] == "redirect"
     assert "login" in out["detail"] and "/login" not in out["detail"]
+
+
+@pytest.mark.parametrize("error", ["invalid dialog box", "cordial greeting required", "radial dialect not supported"])
+def test_ssrf_json_error_containing_dial_substring_is_not_vulnerable(error):
+    from unittest.mock import MagicMock
+    from ollama_scan.modules.ssrf_probe import _probe_pull_endpoint
+    for code in (200, 400, 500):
+        r = MagicMock(status_code=code)
+        r.json.return_value = {"error": error}
+        with patch("ollama_scan.modules.ssrf_probe.requests.post", return_value=r):
+            assert _probe_pull_endpoint("http://h", "p")["result"] != "VULNERABLE", (error, code)
+
+
+def test_ssrf_genuine_dial_tcp_error_is_still_vulnerable():
+    from unittest.mock import MagicMock
+    from ollama_scan.modules.ssrf_probe import _probe_pull_endpoint
+    r = MagicMock(status_code=500)
+    r.json.return_value = {"error": "pull model manifest: Get \"http://127.0.0.1:1/v2/\": dial tcp 127.0.0.1:1: connect: connection refused"}
+    with patch("ollama_scan.modules.ssrf_probe.requests.post", return_value=r):
+        assert _probe_pull_endpoint("http://h", "p")["result"] == "VULNERABLE"
+    r.json.return_value = {"error": "dial tcp 127.0.0.1:1: connect: connection refused"}
+    with patch("ollama_scan.modules.ssrf_probe.requests.post", return_value=r):
+        assert _probe_pull_endpoint("http://h", "p")["result"] == "VULNERABLE"

@@ -57,7 +57,7 @@ def _probe_pull_endpoint(host: str, payload: str, headers: dict | None = None) -
                 "payload": payload,
             }
         # If Ollama tried to reach the URL, the error mentions connection refused / network
-        if any(kw in err.lower() for kw in ["connection refused", "failed to connect", "dial", "no such host"]):
+        if any(kw in err.lower() for kw in ["connection refused", "failed to connect", "dial tcp", "no such host"]):
             return {"result": "VULNERABLE", "detail": f"Server attempted to resolve: {payload}", "payload": payload}
         elif r.status_code in (400, 422):
             return {"result": "ok", "detail": "Request rejected (input validation)", "payload": payload}
