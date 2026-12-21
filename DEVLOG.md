@@ -7,19 +7,31 @@
 
 ## 2026-12-20 — v1.1.1
 
-**Status:** ✅ 257 tests passing; version bumped, not yet tagged/published
+**Status:** ✅ 285 tests passing (201 in v1.1.0 → 257 after the first v1.1.1 pass → 285); version bumped, not yet tagged/published
 
-Fixes from the live v1.1.0 test (brief #2: `llmsec-claude-code-brief-2-v1.1.1-2026-12-20`). Incident: Caddy bound all interfaces but matched only Host `127.0.0.1`, so any other Host got **200 + empty body** and the scanner called it an unauthenticated Ollama.
+Fixes from the live v1.1.0 test: brief #2 (B1–B7, G1–G4) plus **addendum 2a (B8–B10, B6 extension)**. The first v1.1.1 commit (`b6d23eb`) was built without the addendum — it only found brief #2 — so B8, B9, B10 and the B6 extension were missing; Borus's audit caught it. This entry covers both passes.
 
+Incident: Caddy bound all interfaces but matched only Host `127.0.0.1`, so any other Host got **200 + empty body** and the scanner called it an unauthenticated Ollama.
+
+**Done**
 - **B1** 200 with a non-Ollama body (empty/HTML/non-JSON/JSON without `models`/`version`) → `challenge: "unexpected"`, status `unknown`, never VULNERABLE/CRITICAL
 - **B2** All `.json()` calls go through `target.safe_json`; no parser text in output
-- **B3** `report.module_assessment` is the single source for summary table, coverage, compliance and JSON (`module_status`). No data → Not assessed; no models/no running models → Not applicable; both make coverage `partial`
+- **B3** `report.module_assessment` is the single source for summary table, coverage, compliance, OWASP and JSON (`module_status`). No data → Not assessed; no models/no running models → Not applicable; both make coverage `partial` (so an idle Ollama is `partial`, by design)
 - **B4** TLS consumes scope (plaintext + beyond/unknown = WARN); Scope row carries `severity`
-- **B5** `cve_check` / `port_exposure_check` NOT_ASSESSED instead of CLEAN
-- **B6** Remediation is OS-aware and uses observed ports (no baked-in 11435)
-- Tests: `tests/test_v111.py` (stdlib fixture servers); three old tests updated to return real tags JSON for "open" cases
+- **B5** `cve_check` / `port_exposure_check` NOT_ASSESSED instead of CLEAN, and now also in the compliance Not-assessed list
+- **B6** Remediation is OS-aware, uses observed ports, and (extension) is printed only when a finding triggered it; otherwise one line
+- **B8** OWASP section lists only triggered or not-assessed entries (also in JSON as `owasp`, and HTML); severity drivers shown next to the overall severity
+- **B9** Other-port wording follows that port's scope: loopback-only → INFO "expected behind a proxy"; beyond loopback → WARN
+- **B10** Caddy template binds to `127.0.0.1 ::1` as a real directive, uses `admin off`, positive `@authorized` + `handle` + default 401, token from env; separate exposed variant (no `bind`, `tls internal`, firewall note). Validated with `caddy validate` (both variants); the test skips if Caddy isn't installed. Windows note no longer claims Defender filters loopback
+- **SSRF (audit finding)** Keyword matching now applies only to an Ollama-shaped JSON `error`; HTML containing "dialog" or a 400 from a non-Ollama server is `unknown`, not VULNERABLE/ok. Checked against a real Ollama: `/api/pull` answers `400 {"error":"invalid model name"}` → `ok`, so healthy scans are not downgraded
+- Redirect (301/302/303/307/308) is reported as a likely login/auth front end, not followed
+- Tests: `tests/test_v111.py` (stdlib fixture servers); three old tests updated to real Ollama response shapes
 
-**Deferred to v1.2.0:** B7 hostname-inconsistency check, G1 scenario matrix, G2 proxy snippets, G3 Docker/WSL research, G4 posture docs. Scope decision: Ollama-only (llama.cpp/LM Studio/vLLM not supported).
+**Not done / known limits**
+- B7 hostname-inconsistency check, G1 full scenario matrix (only a fixture subset exists), G2 proxy snippets for nginx/Traefik, G3 Docker/WSL research, G4 posture docs → v1.2.0
+- Platform detection uses the local OS for any loopback target, so WSL/Docker/SSH-tunnelled Ollama gets the wrong OS block (G3)
+- Not re-verified in this release: the pre-existing compliance control IDs (none added or changed)
+- Scope: Ollama-only (llama.cpp/LM Studio/vLLM not supported)
 
 ---
 

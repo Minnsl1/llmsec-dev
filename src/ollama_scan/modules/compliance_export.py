@@ -24,7 +24,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
                 "an inference API reachable beyond the local host widens the attack surface."
             ),
             "remediation": (
-                "Bind Ollama to loopback on an internal port (OLLAMA_HOST=127.0.0.1:<internal-port>) and expose only "
+                "Bind Ollama to loopback on an internal port (OLLAMA_HOST=127.0.0.1:<internal-port>), bind the proxy to loopback too (Caddy: `bind 127.0.0.1 ::1`) unless exposure is intended, and expose only "
                 "an authenticated reverse proxy; restrict the proxy port with a host firewall."
             ),
         },
@@ -35,7 +35,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
                 "is an unmitigated cybersecurity risk for the AI system."
             ),
             "remediation": (
-                "Ollama has no built-in API key enforcement. Place a reverse proxy (Caddy, nginx) with bearer token or basic auth in front of Ollama, and bind Ollama to loopback only (OLLAMA_HOST=http://127.0.0.1:<internal-port>)."
+                "Ollama has no built-in API key enforcement. Place a reverse proxy (Caddy, nginx) with bearer token or basic auth in front of Ollama, bind Ollama to loopback only (OLLAMA_HOST=http://127.0.0.1:<internal-port>), and bind the proxy itself to loopback (Caddy: `bind 127.0.0.1 ::1`) unless it is deliberately exposed with TLS."
             ),
         },
         "tls": {

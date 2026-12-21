@@ -44,8 +44,11 @@ tampering.
 
 **Module 3 — SSRF Probe**
 Sends safe loopback payloads to `/api/pull` to determine whether Ollama
-validates registry URLs or resolves arbitrary hosts. Reported as **Not
-assessed** (never PASS) when the target challenges the request.
+validates registry URLs or resolves arbitrary hosts. Only an Ollama-shaped
+JSON error counts as evidence (a real Ollama answers `400 {"error": "invalid
+model name"}`); an HTML page, empty body or other non-Ollama answer is
+inconclusive. Reported as **Not assessed** (never PASS) when the target
+challenges the request or no probe gave a usable answer.
 
 **Module 4 — Agent Audit**
 Requires at least one model active via `ollama run`. Calls `/api/show` per
@@ -60,19 +63,26 @@ model and checks (reported as **Not assessed** if the target requires credential
 
 **Module 5 — Config Hardening**
 Reports the observed bind scope (an upper bound, not proof of external
-reachability) and outputs a hardened systemd unit, a Caddy bearer-auth reverse
-proxy config fronting a loopback-only Ollama, UFW rules, and Windows/macOS
-notes. Guidance follows the OS of a loopback target (Linux, Windows or macOS
+reachability). Remediation is printed only when a finding triggered it (port
+reachable beyond loopback, binding unconfirmed, open or plaintext posture);
+otherwise it says no hardening actions are required for the assessed checks.
+When printed: a hardened systemd unit, a Caddy bearer-auth reverse proxy
+config fronting a loopback-only Ollama (the proxy itself is bound to
+`127.0.0.1 ::1`; a bare `:11434` site would listen on every interface), UFW
+rules, and Windows/macOS notes. Guidance follows the OS of a loopback target (Linux, Windows or macOS
 blocks only); for a remote target the OS is unknown, so Linux and Windows
 guidance are both shown. Ports come from the observed target: the proxy uses
 the scanned port and the upstream example is the next port up — any free
 loopback port works.
 
 **Module 6 — Report**
-Aggregates all findings, maps to OWASP LLM Top 10 2026 with severity scoring
+Aggregates all findings, maps triggered or unassessed checks to OWASP LLM Top 10 2026
+(entries that did not apply are omitted) with severity scoring
 (CRITICAL / HIGH / MEDIUM / LOW) with the reasons behind it, reports scan
 `coverage` (`full` / `partial`), and optionally exports a compliance report.
-A module that had nothing to assess (no models loaded) or got no usable data
+An idle Ollama with no models or no running models therefore reports
+coverage `partial` (and exits 3 under `--require-full-coverage`): there was
+nothing to assess, which is not the same as clean. A module that had nothing to assess (no models loaded) or got no usable data
 shows as *Not assessed* / *Not applicable* — never OK — and makes coverage
 `partial`; the summary table, coverage, compliance and JSON all share one
 decision. Compliance output lists unassessed checks explicitly so an empty "triggered

@@ -217,14 +217,47 @@ def module_status(findings: dict) -> dict:
     return out
 
 
+_OWASP_KEYS = {
+    "auth": ("auth_posture",),
+    "tls": ("tls",),
+    "ssrf": ("ssrf",),
+    "model": ("template_injection",),
+    "agent": ("tool_schema", "inter_agent_trust", "injection_surface"),
+}
+_OWASP_TRIGGER = {"VULNERABLE", "WARN", "FAIL"}
+
+
+def owasp_entries(findings: dict) -> list[dict]:
+    """
+    OWASP LLM Top 10 entries that apply to *this* scan: ``triggered`` when the
+    mapped finding fired, ``not_assessed`` when its check had no usable data.
+    Entries with a clean result are omitted, so the section never reads as a
+    list of detected issues the scan did not find.
+    """
+    flat = _extract_compliance_findings(findings)
+    sha_changed = any(r.get("status") == "CHANGED" for r in findings.get("model_verify", {}).get("sha256_results") or [])
+    out: list[dict] = []
+    for key, flat_keys in _OWASP_KEYS.items():
+        values = [str(flat.get(k, "")).upper() for k in flat_keys]
+        if any(v in _OWASP_TRIGGER for v in values) or (key == "model" and sha_changed):
+            state = "triggered"
+        elif any(v == "NOT_ASSESSED" for v in values):
+            state = "not_assessed"
+        else:
+            continue
+        out.append({**OWASP_MAP[key], "state": state})
+    return out
+
+
 def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None = None) -> str:
     """Generate Markdown report."""
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    sev = _severity(findings)
+    sev, drivers = _severity_with_reasons(findings)
     lines = [
         "# 🔐 ollama-scan Security Report",
         f"**Generated:** {now}  ",
         f"**Overall Severity:** {sev}  ",
+        f"**Severity drivers:** {'; '.join(drivers) if drivers else 'no findings above INFO'}  ",
         *([f"**Coverage:** {cov['coverage']}" + (f" — {'; '.join(cov['reasons'])}" if cov["reasons"] else "") + "  "] if cov else []),
         *([f"**Credentials:** {meta['credentials']}  "] if meta and meta.get("credentials") else []),
         "",
@@ -246,9 +279,16 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
         "## OWASP LLM Top 10 2026 Mapping",
         "",
     ]
-    for key, mapping in OWASP_MAP.items():
-        lines.append(f"### {mapping['id']} — {mapping['name']}")
-        lines.append(f"> {mapping['relevance']}")
+    entries = owasp_entries(findings)
+    if not entries:
+        lines += ["No OWASP-mapped findings were triggered or left unassessed.", ""]
+    for entry in entries:
+        if entry["state"] == "triggered":
+            lines.append(f"### {entry['id']} — {entry['name']}")
+            lines.append(f"> {entry['relevance']}")
+        else:
+            lines.append(f"### {entry['id']} — {entry['name']} (not assessed)")
+            lines.append("> No usable data for this check, so it is neither confirmed nor ruled out.")
         lines.append("")
 
     return "\n".join(lines)
@@ -276,14 +316,20 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
 
     # Build OWASP rows
     owasp_rows = ""
-    for key, mapping in OWASP_MAP.items():
+    for entry in owasp_entries(findings):
+        relevance = (
+            entry["relevance"] if entry["state"] == "triggered"
+            else "Not assessed — no usable data for this check."
+        )
         owasp_rows += (
             f"<tr>"
-            f"<td><strong>{mapping['id']}</strong></td>"
-            f"<td>{mapping['name']}</td>"
-            f"<td>{mapping['relevance']}</td>"
+            f"<td><strong>{entry['id']}</strong></td>"
+            f"<td>{entry['name']}</td>"
+            f"<td>{relevance}</td>"
             f"</tr>\n"
         )
+    if not owasp_rows:
+        owasp_rows = '<tr><td colspan="3">No OWASP-mapped findings were triggered or left unassessed.</td></tr>\n'
 
     # SHA256 integrity section
     sha256_rows = ""
@@ -429,6 +475,12 @@ def _extract_compliance_findings(findings: dict) -> dict:
         if inj_status:
             flat["injection_surface"] = inj_status.upper()
 
+    infra = findings.get("infra_scan", {})
+    if infra.get("cve_check", {}).get("status") == "NOT_ASSESSED":
+        flat["cve_lookup"] = "NOT_ASSESSED"
+    if infra.get("port_exposure_check", {}).get("status") == "NOT_ASSESSED":
+        flat["port_exposure"] = "NOT_ASSESSED"
+
     # Modules that assessed nothing report NOT_ASSESSED here, matching the summary table and coverage.
     keys_by_module = {
         "infra_scan": ("auth_posture",),
@@ -486,6 +538,7 @@ def render(
         output_data["coverage"] = cov["coverage"]
         output_data["coverage_reasons"] = cov["reasons"]
         output_data["module_status"] = module_status(findings)
+        output_data["owasp"] = owasp_entries(findings)
         if meta:
             output_data["scan"] = {k: v for k, v in meta.items() if k != "skipped"}
         print(json.dumps(output_data, indent=2, default=str))

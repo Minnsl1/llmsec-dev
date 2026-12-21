@@ -46,13 +46,22 @@ def _probe_pull_endpoint(host: str, payload: str, headers: dict | None = None) -
                 "detail": f"Target requires credentials (HTTP {r.status_code}) — probe not exercised",
                 "payload": payload,
             }
-        body = r.text.lower()
+        # Only an Ollama-shaped error ({"error": "..."}) is evidence either way. Keyword
+        # matching on arbitrary bodies (a login page containing "dialog") is a false positive.
+        data, why = target.safe_json(r)
+        err = data.get("error") if isinstance(data, dict) else None
+        if not isinstance(err, str):
+            return {
+                "result": "unknown",
+                "detail": target.unexpected_detail(r, "/api/pull", why or "JSON body has no 'error' string"),
+                "payload": payload,
+            }
         # If Ollama tried to reach the URL, the error mentions connection refused / network
-        if any(kw in body for kw in ["connection refused", "failed to connect", "dial", "no such host"]):
+        if any(kw in err.lower() for kw in ["connection refused", "failed to connect", "dial", "no such host"]):
             return {"result": "VULNERABLE", "detail": f"Server attempted to resolve: {payload}", "payload": payload}
         elif r.status_code in (400, 422):
             return {"result": "ok", "detail": "Request rejected (input validation)", "payload": payload}
-        return {"result": "unknown", "detail": f"HTTP {r.status_code}: {r.text[:120]}", "payload": payload}
+        return {"result": "unknown", "detail": f"HTTP {r.status_code}: {err[:120]}", "payload": payload}
     except requests.Timeout:
         return {"result": "WARN", "detail": "Request timed out — may indicate outbound attempt", "payload": payload}
     except requests.ConnectionError:

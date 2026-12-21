@@ -17,6 +17,7 @@ from ollama_scan.cli import app
 from ollama_scan.modules import config_harden, infra_scan, report, target
 
 runner = CliRunner()
+_REAL_PORT_EXPOSURE = infra_scan._check_port_exposure  # the autouse fixture below stubs the module attribute
 
 TAGS = json.dumps({"models": []}).encode()
 VERSION = json.dumps({"version": "0.30.5"}).encode()
@@ -336,11 +337,14 @@ def test_ports_derived_from_target():
     assert config_harden.front_and_upstream_ports("http://h:65535") == (65535, 65534)
 
 
-def _run_harden(host, system):
+EXPOSED_INFRA = {"auth": {"status": "VULNERABLE"}, "tls": {"status": "WARN"}}
+
+
+def _run_harden(host, system, infra=EXPOSED_INFRA):
     with patch.object(config_harden.platform, "system", return_value=system), patch.object(
         config_harden, "_check_binding", return_value={"status": "ok", "detail": "d"}
     ):
-        return config_harden.run(host)
+        return config_harden.run(host, infra=infra)
 
 
 def test_windows_hides_linux_blocks(capsys):
@@ -376,5 +380,284 @@ def test_remote_target_shows_both_with_notice(capsys):
     assert "Windows:" in text and "systemd" in text.lower()
 
 
-def test_caddy_template_warns_about_host_matching():
-    assert "Host" in config_harden.caddy_reverse_proxy(11434, 11435)
+# ---------------------------------------------------------------------------
+# B10 — the Caddy template must not itself listen on all interfaces
+# ---------------------------------------------------------------------------
+
+
+def _directives(text):
+    """Non-comment lines of a Caddyfile snippet."""
+    return [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+
+
+def test_caddy_template_binds_to_loopback_as_a_directive():
+    lines = _directives(config_harden.caddy_reverse_proxy(11434, 11435))
+    assert "bind 127.0.0.1 ::1" in lines  # a real directive, not a comment
+    assert "admin off" in lines
+    assert ":11434 {" in lines  # port-only site: every Host name is authenticated
+    assert "@authorized {" in lines and "handle @authorized {" in lines
+    assert 'respond "Unauthorized" 401' in lines
+    assert not any(ln.startswith("@unauthorized") for ln in lines)  # positive match, not negative
+    assert "reverse_proxy 127.0.0.1:11435" in lines
+    assert not any(ln.startswith("tls") for ln in lines)
+
+
+def test_caddy_exposed_variant_has_tls_and_no_bind():
+    text = config_harden.caddy_reverse_proxy(11434, 11435, expose=True)
+    lines = _directives(text)
+    assert not any(ln.startswith("bind") for ln in lines)
+    assert "tls internal" in lines
+    assert "firewall" in text
+
+
+def test_caddy_token_comes_from_env_not_inline():
+    assert "{env.OLLAMA_PROXY_TOKEN}" in config_harden.caddy_reverse_proxy(1, 2)
+
+
+def _caddy_binary():
+    import glob, os, shutil
+    found = shutil.which("caddy")
+    if found:
+        return found
+    pattern = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\CaddyServer.Caddy*\caddy.exe")
+    hits = glob.glob(pattern)
+    return hits[0] if hits else None
+
+
+@pytest.mark.skipif(_caddy_binary() is None, reason="caddy not installed; template not validated")
+@pytest.mark.parametrize("expose", [False, True])
+def test_caddy_template_passes_caddy_validate(tmp_path, expose):
+    import subprocess
+    cf = tmp_path / "Caddyfile"
+    cf.write_text(config_harden.caddy_reverse_proxy(11434, 11435, expose), encoding="utf-8")
+    res = subprocess.run([_caddy_binary(), "validate", "--config", str(cf), "--adapter", "caddyfile"],
+                         capture_output=True, text=True, env={**__import__("os").environ, "OLLAMA_PROXY_TOKEN": "x"})
+    assert res.returncode == 0, res.stderr
+
+
+def test_windows_note_does_not_claim_firewall_filters_loopback():
+    note = config_harden.windows_note(11434, 11435)
+    assert "netsh" not in note and "does not filter loopback" in note and "bind 127.0.0.1 ::1" in note
+
+
+# ---------------------------------------------------------------------------
+# B6 extension — remediation only when something triggered it
+# ---------------------------------------------------------------------------
+
+CLEAN_INFRA = {"auth": {"status": "ok"}, "tls": {"status": "INFO"}}
+
+
+def test_no_remediation_on_clean_protected_loopback_scan(capsys):
+    out = _run_harden("http://localhost:11434", "Linux", CLEAN_INFRA)
+    text = capsys.readouterr().out
+    assert "No hardening actions required for the assessed checks" in text
+    assert "systemd" not in text.lower() and "reverse_proxy" not in text
+    assert out["templates"] == [] and out["remediation"] == []
+
+
+def test_remediation_names_its_trigger(capsys):
+    out = _run_harden("http://localhost:11434", "Linux", {"auth": {"status": "VULNERABLE"}, "tls": {"status": "INFO"}})
+    assert out["remediation"] == ["authentication posture needs attention"]
+    assert "triggered by" in capsys.readouterr().out
+
+
+def test_vulnerable_binding_triggers_remediation(capsys):
+    with patch.object(config_harden, "_check_binding", return_value={"status": "VULNERABLE", "detail": "d"}), patch.object(
+        config_harden.platform, "system", return_value="Linux"
+    ):
+        out = config_harden.run("http://localhost:11434", infra=CLEAN_INFRA)
+    assert "port reachable beyond loopback" in out["remediation"]
+    assert out["templates"]
+
+
+def test_exposed_variant_used_for_remote_target(capsys):
+    _run_harden("http://10.0.0.5:11434", "Linux")
+    assert "tls internal" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# SSRF — only an Ollama-shaped error is evidence
+# ---------------------------------------------------------------------------
+
+
+def test_ssrf_html_with_dialog_is_not_vulnerable(front_end):
+    from ollama_scan.modules import ssrf_probe
+    out = ssrf_probe.run(front_end("html"))
+    assert all(p["result"] == "unknown" for p in out["probes"])
+    assert out["status"] == "NOT_ASSESSED"
+    assert report._severity({"ssrf_probe": out}) == "LOW"
+
+
+def test_ssrf_dialog_keyword_in_html_body_directly():
+    from unittest.mock import MagicMock
+    from ollama_scan.modules.ssrf_probe import _probe_pull_endpoint
+    r = MagicMock()
+    r.status_code = 200
+    r.content = b"<div role='dialog'>"
+    r.headers = {}
+    r.json.side_effect = ValueError("x")
+    with patch("ollama_scan.modules.ssrf_probe.requests.post", return_value=r):
+        assert _probe_pull_endpoint("http://h", "p")["result"] == "unknown"
+
+
+@pytest.mark.parametrize("mode", ["empty", "html", "text", "json_no_models"])
+def test_ssrf_non_ollama_400_is_not_ok(front_end, mode):
+    from unittest.mock import MagicMock
+    from ollama_scan.modules.ssrf_probe import _probe_pull_endpoint
+    r = MagicMock()
+    r.status_code = 400
+    r.content = FRONT_ENDS[mode][1] or b""
+    r.headers = {}
+    r.json.side_effect = ValueError("x") if mode in ("empty", "html", "text") else None
+    r.json.return_value = {"hello": "world"}
+    with patch("ollama_scan.modules.ssrf_probe.requests.post", return_value=r):
+        assert _probe_pull_endpoint("http://h", "p")["result"] == "unknown"
+
+
+def test_ssrf_real_ollama_error_shape_is_ok_and_dial_error_is_vulnerable():
+    from unittest.mock import MagicMock
+    from ollama_scan.modules.ssrf_probe import _probe_pull_endpoint
+    ok = MagicMock(status_code=400)
+    ok.json.return_value = {"error": "invalid model name"}  # captured from a real Ollama
+    bad = MagicMock(status_code=500)
+    bad.json.return_value = {"error": "pull model manifest: dial tcp 127.0.0.1:1: connect: connection refused"}
+    with patch("ollama_scan.modules.ssrf_probe.requests.post", return_value=ok):
+        assert _probe_pull_endpoint("http://h", "p")["result"] == "ok"
+    with patch("ollama_scan.modules.ssrf_probe.requests.post", return_value=bad):
+        assert _probe_pull_endpoint("http://h", "p")["result"] == "VULNERABLE"
+
+
+# ---------------------------------------------------------------------------
+# B8 — OWASP section lists only what applies to this scan
+# ---------------------------------------------------------------------------
+
+PROTECTED_CLEAN = {
+    "infra_scan": {"version": {"status": "ok", "version": "0.30.5"}, "auth": {"status": "ok", "scope": "loopback_only", "challenge": True},
+                   "tls": {"status": "INFO"}, "cves": [], "port_exposure": [], "scope": {"scope": "loopback_only"}},
+    "model_verify": {"models": ["m"], "findings": [], "sha256_results": [{"status": "VERIFIED"}], "cve_results": []},
+    "ssrf_probe": {"probes": [{"result": "ok"}]},
+    "agent_audit": {"running_models": ["m"], "tool_audit": {"status": "CLEAN"},
+                    "inter_agent_trust": {"status": "CLEAN"}, "injection_surface": {"status": "CLEAN"}},
+    "config_harden": {"binding": {"status": "ok"}},
+}
+OPEN_BEYOND = {
+    **PROTECTED_CLEAN,
+    "infra_scan": {"version": {"status": "ok"}, "auth": {"status": "VULNERABLE", "scope": "beyond_loopback"},
+                   "tls": {"status": "WARN"}, "cves": [], "port_exposure": [], "scope": {"scope": "beyond_loopback"}},
+}
+UNAUTH_TEXT = "Unauthenticated API = any caller"
+
+
+def test_owasp_omitted_on_clean_protected_scan(capsys):
+    report.render(PROTECTED_CLEAN, fmt="markdown", meta={})
+    out = capsys.readouterr().out
+    assert UNAUTH_TEXT not in out and "Plaintext HTTP exposes" not in out and "Excessive Agency" not in out
+    assert "No OWASP-mapped findings" in out
+
+
+def test_owasp_present_on_open_beyond_loopback_scan(capsys):
+    report.render(OPEN_BEYOND, fmt="markdown", meta={})
+    out = capsys.readouterr().out
+    assert UNAUTH_TEXT in out and "Plaintext HTTP exposes" in out
+    assert "Sensitive Information Disclosure" in out
+    assert "Excessive Agency" not in out
+
+
+def test_owasp_html_conditional(tmp_path):
+    clean, bad = tmp_path / "c.html", tmp_path / "b.html"
+    report.render(PROTECTED_CLEAN, fmt="html", report_file=str(clean), meta={})
+    report.render(OPEN_BEYOND, fmt="html", report_file=str(bad), meta={})
+    assert UNAUTH_TEXT not in clean.read_text(encoding="utf-8")
+    assert UNAUTH_TEXT in bad.read_text(encoding="utf-8")
+
+
+def test_owasp_json_and_not_assessed_labelled(capsys):
+    report.render(NO_DATA_FINDINGS, fmt="json", meta={})
+    doc = json.loads(capsys.readouterr().out)
+    states = {e["id"]: e["state"] for e in doc["owasp"]}
+    # Checks with no usable data are labelled not assessed, never presented as detected issues.
+    assert states["LLM01"] == states["LLM07"] == states["LLM03"] == states["LLM08"] == "not_assessed"
+    assert states["LLM06"] == "triggered"  # plaintext HTTP beyond loopback really was observed
+
+
+def test_owasp_not_assessed_markdown_wording(capsys):
+    report.render(NO_DATA_FINDINGS, fmt="markdown", meta={})
+    out = capsys.readouterr().out
+    assert "(not assessed)" in out and UNAUTH_TEXT not in out
+
+
+def test_severity_drivers_shown(capsys):
+    report.render(PROTECTED_CLEAN, fmt="markdown", meta={})
+    assert "no findings above INFO" in capsys.readouterr().out
+    report.render(OPEN_BEYOND, fmt="markdown", meta={})
+    assert "unauthenticated API reachable beyond loopback" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# B9 — port-exposure wording follows the other port's scope
+# ---------------------------------------------------------------------------
+
+
+def _port_findings(scope):
+    with patch.object(infra_scan, "_port_open", side_effect=lambda h, p: p == 11435), patch.object(
+        target, "classify_scope", return_value={"scope": scope, "evidence": "e"}
+    ):
+        return _REAL_PORT_EXPOSURE("http://localhost:11434")
+
+
+def test_alt_port_loopback_only_is_info_and_expected():
+    (f,) = _port_findings("loopback_only")
+    assert f["status"] == "INFO" and f["scope"] == "loopback_only"
+    assert "expected behind an authenticating proxy" in f["detail"]
+    assert "confirm it is intended and authenticated" not in f["detail"]
+
+
+def test_alt_port_beyond_loopback_is_warn():
+    (f,) = _port_findings("beyond_loopback")
+    assert f["status"] == "WARN" and "must be authenticated or blocked" in f["detail"]
+
+
+def test_alt_port_unknown_scope_is_info_with_hint():
+    (f,) = _port_findings("unknown")
+    assert f["status"] == "INFO" and "could not be determined" in f["detail"]
+
+
+def test_alt_port_scope_probed_on_that_port():
+    with patch.object(infra_scan, "_port_open", side_effect=lambda h, p: p == 11435), patch.object(
+        target, "classify_scope", return_value={"scope": "loopback_only", "evidence": "e"}
+    ) as cs:
+        _REAL_PORT_EXPOSURE("http://localhost:11434")
+    cs.assert_called_once_with("http://localhost:11435")
+
+
+# ---------------------------------------------------------------------------
+# Compliance Not-assessed list agrees with the summary (CVE / port items)
+# ---------------------------------------------------------------------------
+
+
+def test_compliance_not_assessed_lists_cve_and_port_items():
+    findings = {"infra_scan": {
+        "version": {"status": "unreachable"}, "auth": {"status": "unreachable"}, "tls": {"status": "INFO"},
+        "cves": [], "port_exposure": [], "scope": {"scope": "loopback_only"},
+        "cve_check": {"status": "NOT_ASSESSED"}, "port_exposure_check": {"status": "NOT_ASSESSED"},
+    }}
+    flat = report._extract_compliance_findings(findings)
+    assert flat["cve_lookup"] == "NOT_ASSESSED" and flat["port_exposure"] == "NOT_ASSESSED"
+    from ollama_scan.modules.compliance_export import not_assessed_findings
+    names = {n["finding"] for n in not_assessed_findings(flat)}
+    assert {"cve_lookup", "port_exposure"} <= names
+
+
+# ---------------------------------------------------------------------------
+# Redirect to a login page
+# ---------------------------------------------------------------------------
+
+
+def test_redirect_is_flagged_as_likely_auth_front_end():
+    from unittest.mock import MagicMock
+    r = MagicMock(status_code=302)
+    r.headers = {"Location": "/login"}
+    with patch.object(infra_scan.requests, "get", return_value=r):
+        out = infra_scan._check_auth("http://h:11434", scope="beyond_loopback")
+    assert out["status"] == "unknown" and out["challenge"] == "redirect"
+    assert "login" in out["detail"] and "/login" not in out["detail"]

@@ -93,6 +93,10 @@ def _check_auth(host: str, headers: dict | None = None, scope: str | None = None
             return {**base, **_open_result(scope, r.status_code)}
         if target.is_challenged(r):
             return {**base, **_challenged_result(host, r, headers)}
+        if r.status_code in (301, 302, 303, 307, 308):
+            return {**base, "status": "unknown", "status_code": r.status_code, "challenge": "redirect",
+                    "detail": (f"HTTP {r.status_code} redirect (not followed) — likely a login page or auth "
+                               "front end; the target could not be assessed anonymously")}
         return {**base, "status": "unknown", "status_code": r.status_code,
                 "detail": f"HTTP {r.status_code}"}
     except (requests.ConnectionError, requests.Timeout) as e:
@@ -262,7 +266,8 @@ def _check_port_exposure(host: str) -> list[dict]:
     parsed = urlparse(host if "://" in host else f"http://{host}")
     target_host = parsed.hostname or "localhost"
     configured_port = parsed.port or 11434
-    loopback = target_host in ("localhost", "127.0.0.1", "::1")
+    loopback = target.is_loopback_host(target_host)
+    url_host = f"[{target_host}]" if ":" in target_host else target_host
 
     with ThreadPoolExecutor(max_workers=len(PORTS_TO_CHECK)) as pool:
         open_flags = list(pool.map(lambda p: _port_open(target_host, p), PORTS_TO_CHECK))
@@ -272,15 +277,27 @@ def _check_port_exposure(host: str) -> list[dict]:
         if not is_open:
             continue
         if port != configured_port:
+            hint = OTHER_LLM_PORT_HINTS.get(port, "commonly used by LLM servers")
+            if loopback:
+                scope = target.classify_scope(f"http://{url_host}:{port}")["scope"]
+            else:
+                scope = target.SCOPE_BEYOND
+            if scope == target.SCOPE_LOOPBACK:
+                status = "INFO"
+                tail = ("alternate port open on loopback only; an unauthenticated upstream is expected "
+                        "behind an authenticating proxy")
+            elif scope == target.SCOPE_BEYOND:
+                status = "WARN"
+                tail = "reachable beyond loopback — must be authenticated or blocked"
+            else:
+                status = "INFO"
+                tail = "network scope could not be determined; confirm it is intended and authenticated"
             findings.append({
-                "status": "INFO" if loopback else "WARN",
+                "status": status,
                 "finding": "additional_llm_port_open",
                 "port": port,
-                "detail": (
-                    f"Port {port} is open on {target_host} — "
-                    f"{OTHER_LLM_PORT_HINTS.get(port, 'commonly used by LLM servers')}; "
-                    "confirm it is intended and authenticated"
-                ),
+                "scope": scope,
+                "detail": f"Port {port} is open on {target_host} — {hint}; {tail}",
             })
         elif not loopback:
             findings.append({

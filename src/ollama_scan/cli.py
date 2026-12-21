@@ -162,7 +162,7 @@ def scan(
             results["agent_audit"] = agent_audit.run(host, headers=headers)
 
         if "harden" not in skip:
-            results["config_harden"] = config_harden.run(host, headers=headers)
+            results["config_harden"] = config_harden.run(host, headers=headers, infra=results.get("infra_scan"))
 
     meta = {
         "target": target.display_host(host),
