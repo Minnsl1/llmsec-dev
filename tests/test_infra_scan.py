@@ -7,7 +7,7 @@ Covers:
 - _check_auth: HTTP 401 → status == "ok"
 - _check_tls: http:// host → status == "WARN"
 - _check_tls: https:// host → status == "ok"
-- _lookup_cve: network error → empty list (graceful)
+- _lookup_cve: network error → CveLookupError (never "no CVEs")
 - _lookup_cve: no version / unknown → empty list skipped
 - _lookup_cve: OSV returns vulns → parsed correctly
 - _lookup_cve: OSV returns empty → empty list
@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from ollama_scan.modules.advisories import CveLookupError
 from ollama_scan.modules.infra_scan import (
     _check_auth,
     _check_port_exposure,
@@ -105,19 +106,19 @@ def test_lookup_cve_unknown_version():
 
 
 def test_lookup_cve_network_error():
-    """Network error → returns empty list gracefully."""
+    """Network error → raises, so the caller reports NOT_ASSESSED."""
     with patch("ollama_scan.modules.infra_scan.requests.post") as mock_post:
         mock_post.side_effect = requests.ConnectionError("unreachable")
-        result = _lookup_cve("0.3.6")
-    assert result == []
+        with pytest.raises(CveLookupError):
+            _lookup_cve("0.3.6")
 
 
-def test_lookup_cve_timeout(capsys):
-    """Timeout → returns empty list; warning printed."""
+def test_lookup_cve_timeout():
+    """Timeout → raises, so the caller reports NOT_ASSESSED."""
     with patch("ollama_scan.modules.infra_scan.requests.post") as mock_post:
         mock_post.side_effect = requests.Timeout("timed out")
-        result = _lookup_cve("0.3.6")
-    assert result == []
+        with pytest.raises(CveLookupError):
+            _lookup_cve("0.3.6")
 
 
 def test_lookup_cve_osv_no_results():

@@ -5,6 +5,37 @@
 
 ---
 
+## 2026-12-20 — v1.2.0
+
+**Status:** ✅ 377 tests passing on Windows (289 in v1.1.1); version bumped, not tagged or published, awaiting audit
+
+Brief #3: live-scan findings C1–C7 plus the brief #2 deferrals (B7, G1–G4).
+
+**Done**
+- **C1** OSV advisories are classified `AFFECTED` / `UNVERIFIED`, shown as `⚠ Advisories` (never OK), rated (AFFECTED: advisory severity, floor MEDIUM; UNVERIFIED only: LOW) and listed with links. A failed OSV lookup is `NOT_ASSESSED`, previously CLEAN. 0.30.5 gets 9, all UNVERIFIED
+- **C2** Model CVE lookup removed; the version string to api.osv.dev is now the only third-party request
+- **C3** `--offline`. **C4** `INFO` severity. **C5** no `— —` rows. **C6** ASCII fallback, `--ascii`. **C7** `--version` / `-V`, one version source
+- **B7** hostname consistency warning (MEDIUM)
+- **G1** `tests/test_v120_matrix.py`: real servers, CLI and scope detection. **G2** nginx and Traefik snippets. **G3** Docker / WSL2 / SSH limits, Tailscale-range label. **G4** README posture matrix
+- **Found by G1:** anonymous requests followed redirects (so the v1.1.1 "302 redirect" message never appeared without a credential, and probes could leave the target); non-Ollama 404s read as "No models present"
+- Real `/api/pull` rejection captured as a fixture (`400 {"error":"invalid model name"}`)
+
+**Compliance IDs (behaviour change)**
+- NIST auth/TLS/SSRF/agent/injection IDs did not match their text (GV.1.1, GV.6.2, MS.2.5, MS.2.6, MP.2.3) → `MS.2.7`; template injection → `MP.4.2`
+- EU AI Act template injection Art. 10 → Art. 15; SOC2 injection surface CC7.2 → CC7.1
+- HIPAA mappings for template injection and injection surface (§164.312(b), audit controls) removed
+- Sources are listed above `FRAMEWORK_MAPS`. Weaker than primary: EU AI Act text from a reproduction (not EUR-Lex), HIPAA from the 2019 edition, SOC2 from a third-party-hosted 2020 AICPA copy. EU Art. 14 checked by title only
+
+**Not done / known limits**
+- nginx and Traefik snippets are not run against those servers
+- G3 is documentation and labelling: platform detection still uses the local OS for loopback targets
+- "Windows Firewall does not filter loopback" wording was not independently verified
+- The encoding artefact (`\x1a` in docstrings) did not reproduce: sources decode as UTF-8 with no control characters
+- Not re-run live against the Caddy front end
+- Ollama-only
+
+---
+
 ## 2026-12-20 — v1.1.1
 
 **Status:** ✅ 289 tests passing (201 in v1.1.0 → 257 after the first v1.1.1 pass → 285 → 289); live (v1.1.0 never shipped)

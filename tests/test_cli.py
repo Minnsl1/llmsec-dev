@@ -92,7 +92,7 @@ def test_json_stdout_is_pure_json():
         for p in patches:
             p.stop()
     data = json.loads(result.stdout)
-    assert data["overall_severity"] == "LOW"
+    assert data["overall_severity"] == "INFO"
     assert "infra_scan" in data
 
 

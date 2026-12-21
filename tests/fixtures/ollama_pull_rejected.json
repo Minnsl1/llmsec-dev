@@ -1,0 +1,6 @@
+{
+ "status": 400,
+ "content_type": "application/json; charset=utf-8",
+ "body": "{\"error\":\"invalid model name\"}",
+ "captured_from": "Ollama 0.30.5, POST /api/pull with a loopback URL as the model name"
+}

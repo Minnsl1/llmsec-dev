@@ -15,6 +15,12 @@ from __future__ import annotations
 # Structure: {framework: {finding_key: {control_id, description, remediation}}}
 # ---------------------------------------------------------------------------
 
+# Control IDs checked against published text on 2026-12-20:
+#   NIST AI RMF 1.0 Core         airc.nist.gov/airmf-resources/airmf/5-sec-core/
+#   EU AI Act Art. 14 and 15     artificialintelligenceact.eu (reproduction, not EUR-Lex)
+#   45 CFR 164.312 (2019 ed.)    govinfo.gov
+#   AICPA Trust Services Crit.   AICPA-copyrighted 2020 copy hosted at arpio.io
+# Which finding belongs under which control is this tool's interpretation.
 FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
     "EU AI Act": {
         "network_exposure": {
@@ -61,10 +67,9 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "template_injection": {
-            "control_id": "Art. 10",
+            "control_id": "Art. 15",
             "description": (
-                "Data and data governance — "
-                "injected chat templates can corrupt training or inference data integrity."
+                "Accuracy, robustness, and cybersecurity — injected chat templates can let a third party alter model outputs."
             ),
             "remediation": (
                 "Validate model files and chat templates before deployment; "
@@ -104,14 +109,22 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
                 "implement prompt injection detection."
             ),
         },
+        "known_vulnerabilities": {
+            "control_id": "Art. 15",
+            "description": (
+                "Accuracy, robustness, and cybersecurity — the server version has published vulnerabilities."
+            ),
+            "remediation": (
+                "Check each advisory upstream and update Ollama to a release that resolves it."
+            ),
+        },
     },
 
     "NIST AI RMF": {
         "auth_posture": {
-            "control_id": "GV.1.1",
+            "control_id": "MS.2.7",
             "description": (
-                "Govern: Policies and processes for AI risk are established — "
-                "unauthenticated access is an unmitigated governance gap."
+                "Measure: AI system security and resilience are evaluated and documented — unauthenticated API access."
             ),
             "remediation": (
                 "Define and enforce a formal access-control policy for all AI API endpoints; "
@@ -119,10 +132,9 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "tls": {
-            "control_id": "MS.2.5",
+            "control_id": "MS.2.7",
             "description": (
-                "Manage: AI system risks are addressed — "
-                "plaintext transport is an unmitigated data-in-transit risk."
+                "Measure: AI system security and resilience are evaluated and documented — plaintext transport."
             ),
             "remediation": (
                 "Enable TLS 1.2+ on all AI API endpoints; "
@@ -130,10 +142,9 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "ssrf": {
-            "control_id": "MS.2.6",
+            "control_id": "MS.2.7",
             "description": (
-                "Manage: Identified risks are prioritised — "
-                "SSRF is a high-priority, exploitable risk requiring urgent treatment."
+                "Measure: AI system security and resilience are evaluated and documented — server-side request forgery."
             ),
             "remediation": (
                 "Patch SSRF vectors by restricting model pull endpoints to "
@@ -141,10 +152,9 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "template_injection": {
-            "control_id": "MP.2.3",
+            "control_id": "MP.4.2",
             "description": (
-                "Map: AI risk is mapped to context — "
-                "template injection is a supply-chain/data-integrity risk requiring contextual mapping."
+                "Map: internal risk controls for AI system components, including third-party models, are identified and documented."
             ),
             "remediation": (
                 "Verify model provenance; check chat template integrity before deployment; "
@@ -152,10 +162,9 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "tool_schema": {
-            "control_id": "GV.6.2",
+            "control_id": "MS.2.7",
             "description": (
-                "Govern: Accountability mechanisms — "
-                "overly permissive tool schemas lack accountability boundaries."
+                "Measure: AI system security and resilience are evaluated and documented — overly permissive tool schemas."
             ),
             "remediation": (
                 "Implement least-privilege tool schemas with explicit allow-lists; "
@@ -163,10 +172,9 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "inter_agent_trust": {
-            "control_id": "GV.6.2",
+            "control_id": "MS.2.7",
             "description": (
-                "Govern: Accountability mechanisms — "
-                "implicit agent trust breaks accountability chains across system boundaries."
+                "Measure: AI system security and resilience are evaluated and documented — implicit trust between agents."
             ),
             "remediation": (
                 "Require explicit trust grants and maintain audit trails "
@@ -174,14 +182,22 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "injection_surface": {
-            "control_id": "MP.2.3",
+            "control_id": "MS.2.7",
             "description": (
-                "Map: AI risk is mapped to context — "
-                "broad injection surface is a mapped risk requiring active mitigation."
+                "Measure: AI system security and resilience are evaluated and documented — a broad prompt-injection surface."
             ),
             "remediation": (
                 "Define and enforce an input sanitisation boundary; "
                 "include injection risk in AI context documentation."
+            ),
+        },
+        "known_vulnerabilities": {
+            "control_id": "MS.2.7",
+            "description": (
+                "Measure: AI system security and resilience are evaluated and documented — published vulnerabilities in the server version."
+            ),
+            "remediation": (
+                "Check each advisory upstream and update Ollama to a release that resolves it."
             ),
         },
     },
@@ -222,17 +238,6 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
                 "block SSRF attack vectors with network controls and input validation."
             ),
         },
-        "template_injection": {
-            "control_id": "§164.312(b)",
-            "description": (
-                "Audit Controls — injected templates can disable or spoof "
-                "audit logging of PHI access events."
-            ),
-            "remediation": (
-                "Validate model templates and verify audit log integrity; "
-                "include template review in HIPAA audit procedures."
-            ),
-        },
         "tool_schema": {
             "control_id": "§164.312(a)(1)",
             "description": (
@@ -253,17 +258,6 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             "remediation": (
                 "Authenticate and authorize every agent-to-agent request; "
                 "log all PHI access patterns across agent boundaries."
-            ),
-        },
-        "injection_surface": {
-            "control_id": "§164.312(b)",
-            "description": (
-                "Audit Controls — "
-                "a large injection surface makes it harder to audit AI access to PHI."
-            ),
-            "remediation": (
-                "Reduce injection surface by sanitising inputs; "
-                "log and alert on anomalous prompts near PHI-processing pipelines."
             ),
         },
     },
@@ -347,14 +341,22 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             ),
         },
         "injection_surface": {
-            "control_id": "CC7.2",
+            "control_id": "CC7.1",
             "description": (
-                "Threat and Vulnerability Management — "
-                "a large injection surface constitutes a managed vulnerability under CC7.2."
+                "Detection and monitoring to identify susceptibilities to vulnerabilities — a large prompt-injection surface."
             ),
             "remediation": (
                 "Scan AI inputs for injection attempts; implement automated detection; "
                 "track injection surface as a vulnerability in your SOC2 risk register."
+            ),
+        },
+        "known_vulnerabilities": {
+            "control_id": "CC7.1",
+            "description": (
+                "Detection and monitoring to identify susceptibilities to newly discovered vulnerabilities."
+            ),
+            "remediation": (
+                "Check each advisory upstream and update Ollama to a release that resolves it."
             ),
         },
     },
@@ -433,18 +435,23 @@ def not_assessed_findings(findings: dict, profile: str = "general") -> list[dict
     frameworks = PROFILES.get(profile.lower(), [])
     out: list[dict] = []
     for finding_key, status in findings.items():
-        if str(status).upper() != "NOT_ASSESSED":
+        if str(status).upper() not in ("NOT_ASSESSED", "UNVERIFIED"):
             continue
         controls = [
             {"framework": fw, "control_id": FRAMEWORK_MAPS[fw][finding_key]["control_id"]}
             for fw in frameworks
             if finding_key in FRAMEWORK_MAPS.get(fw, {})
         ]
-        out.append({"finding": finding_key, "controls": controls})
+        item = {"finding": finding_key, "controls": controls}
+        if str(status).upper() == "UNVERIFIED":
+            item["reason"] = "applicability unverified"
+        out.append(item)
     return out
 
 
-def render_compliance_markdown(result: dict, not_assessed: list[dict] | None = None) -> str:
+def render_compliance_markdown(
+    result: dict, not_assessed: list[dict] | None = None,
+) -> str:
     """
     Format compliance export result as a Markdown section with per-framework tables.
 
@@ -501,14 +508,17 @@ def render_compliance_markdown(result: dict, not_assessed: list[dict] | None = N
             "",
         ]
         for item in not_assessed:
-            ctrls = ", ".join(f"{c['framework']} {c['control_id']}" for c in item["controls"]) or "—"
-            lines.append(f"- `{item['finding']}` — {ctrls}")
+            ctrls = ", ".join(f"{c['framework']} {c['control_id']}" for c in item["controls"]) or "no control mapping"
+            note = f" ({item['reason']})" if item.get("reason") else ""
+            lines.append(f"- `{item['finding']}`{note} — {ctrls}")
         lines.append("")
 
     return "\n".join(lines)
 
 
-def render_compliance_json(result: dict, not_assessed: list[dict] | None = None) -> dict:
+def render_compliance_json(
+    result: dict, not_assessed: list[dict] | None = None,
+) -> dict:
     """
     Return a structured dict for JSON output embedding.
 

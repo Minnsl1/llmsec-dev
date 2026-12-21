@@ -15,6 +15,10 @@ pull arbitrary weights, trigger inference, and abuse `/api/pull` for SSRF.
 `ollama-scan` audits your deployment against these conditions and maps findings
 to OWASP LLM Top 10 2026.
 
+**Scope: Ollama only.** llama.cpp, LM Studio, vLLM and other OpenAI-compatible
+servers are not supported; pointed at one, the scanner reports "not an Ollama
+API" and marks the checks **Not assessed**.
+
 ## Who This Is For
 
 - Security engineers auditing AI/ML infrastructure
@@ -26,7 +30,10 @@ to OWASP LLM Top 10 2026.
 ## What It Checks
 
 **Module 1 — Infrastructure**
-Retrieves the Ollama version and queries OSV.dev for known CVEs. Checks
+Retrieves the Ollama version and queries OSV.dev for advisories (see
+[CVE advisories](#cve-advisories)). Sends the same anonymous request to
+`localhost`, `127.0.0.1` and `::1` and warns if the answers differ, which
+usually means auth applies to only some host names. Checks
 authentication posture (does `/api/tags` respond without credentials, and how
 far beyond loopback is the port reachable?) and transport security (TLS vs.
 plaintext HTTP, rated by target scope: plaintext is a warning whenever the
@@ -66,19 +73,34 @@ Reports the observed bind scope (an upper bound, not proof of external
 reachability). Remediation is printed only when a finding triggered it (port
 reachable beyond loopback, binding unconfirmed, open or plaintext posture);
 otherwise it says no hardening actions are required for the assessed checks.
-When printed: a hardened systemd unit, a Caddy bearer-auth reverse proxy
-config fronting a loopback-only Ollama (the proxy itself is bound to
-`127.0.0.1 ::1`; a bare `:11434` site would listen on every interface), UFW
-rules, and Windows/macOS notes. Guidance follows the OS of a loopback target (Linux, Windows or macOS
+When printed: a hardened systemd unit, reverse proxy configs for Caddy and
+nginx (bearer token) and Traefik (basic auth, as it has no built-in bearer
+check) fronting a loopback-only Ollama, with the proxy itself bound to loopback
+(a bare `:11434` Caddy site would listen on every interface), UFW rules, and
+Windows/macOS notes. Only the Caddy template is validated against its own
+binary in the test suite; check the nginx and Traefik ones before use. Guidance follows the OS of a loopback target (Linux, Windows or macOS
 blocks only); for a remote target the OS is unknown, so Linux and Windows
 guidance are both shown. Ports come from the observed target: the proxy uses
 the scanned port and the upstream example is the next port up — any free
 loopback port works.
 
+**Limits of OS detection.** For a loopback target the guidance follows the OS the
+scanner runs on. It cannot see whether Ollama actually runs in Docker, WSL2 or
+on the far end of an SSH tunnel:
+
+- Docker: `-p 11434:11434` publishes on all interfaces, and published ports
+  bypass UFW. Publish with `-p 127.0.0.1:<port>:11434`.
+- WSL2: apply Linux settings inside the distribution, and check Windows
+  `netsh interface portproxy` rules and the networking mode (mirrored mode is
+  reachable from the LAN).
+- SSH tunnel: the result describes the local end. Harden the remote host.
+- Tailscale and Hyper-V adapters count as "beyond loopback". Addresses in
+  `100.64.0.0/10` are labelled as such in the scope evidence.
+
 **Module 6 — Report**
 Aggregates all findings, maps triggered or unassessed checks to OWASP LLM Top 10 2026
 (entries that did not apply are omitted) with severity scoring
-(CRITICAL / HIGH / MEDIUM / LOW) with the reasons behind it, reports scan
+(CRITICAL / HIGH / MEDIUM / LOW / INFO) with the reasons behind it, reports scan
 `coverage` (`full` / `partial`), and optionally exports a compliance report.
 An idle Ollama with no models or no running models therefore reports
 coverage `partial` (and exits 3 under `--require-full-coverage`): there was
@@ -128,6 +150,16 @@ ollama-scan scan --skip ssrf
 # Target behind a bearer-auth reverse proxy (e.g. Caddy in front of a loopback Ollama)
 export OLLAMA_SCAN_BEARER_TOKEN=...        # preferred: keeps the token out of shell history
 ollama-scan scan --host http://127.0.0.1:11434
+ollama-scan scan --bearer-token-env MY_TOKEN_VAR   # or name your own variable
+
+# No third-party requests
+ollama-scan scan --offline
+
+# Version
+ollama-scan --version                      # or -V
+
+# Plain ASCII output (global option: goes before the command)
+ollama-scan --ascii scan
 ollama-scan scan --header "X-Api-Key: ..."  # repeatable; any header your proxy checks
 ```
 
@@ -137,6 +169,50 @@ non-loopback host unless `--allow-insecure-token`, with redirects disabled, and 
 written to reports (`Credentials: supplied` only). Without a credential, a protected target is
 reported as *challenged* and modules 2-4 show **Not assessed** (coverage `partial`) rather than a
 false all-clear.
+
+### Privacy: what leaves your machine
+
+| Sent to | What | When |
+|---------|------|------|
+| The target you scan | The probes described above, plus your credential if you supply one | Always |
+| `api.osv.dev` | The Ollama version string and the package name `github.com/ollama/ollama` | `scan` and `infra`, unless `--offline` |
+
+Nothing else is sent to third parties: no model names, host names, credentials
+or results. Redirects from the target are not followed. With `--offline` the CVE
+check reports **Not assessed** ("offline mode").
+
+### Windows: garbled box characters when piping
+
+Windows PowerShell 5.1 decodes piped output with the console code page. When
+output is piped or redirected on a Windows console that is not UTF-8, the
+scanner switches to ASCII on its own. To keep the Unicode output, run
+`[Console]::OutputEncoding = [Text.Encoding]::UTF8` first. `--ascii` /
+`--no-ascii` (or `OLLAMA_SCAN_ASCII=1` / `0`) force the choice.
+
+### CVE advisories
+
+| Status | Meaning | Severity |
+|--------|---------|----------|
+| `AFFECTED` | The advisory has a fixed or last-affected version and yours is inside the range | From the advisory, at least MEDIUM |
+| `UNVERIFIED` | No fixed version is recorded, so the database cannot say whether your version is affected | LOW |
+| `NOT_ASSESSED` | No readable version, OSV unreachable, or `--offline` | none |
+
+Advisories of either kind show as **⚠ Advisories**, never OK. Many Go
+vulnerability database entries for Ollama record no fixed version, so check the
+linked advisory upstream before acting on an `UNVERIFIED` one.
+
+### What is assessed in each posture
+
+| Check | Open | Challenged (401/403), no valid credential | Unexpected (not Ollama) or redirect | Unreachable |
+|-------|------|------------------------------------------|-------------------------------------|-------------|
+| Auth posture | rated by scope | protected | not assessed | exit 2, nothing scanned |
+| Scope, TLS, port exposure | yes | yes | yes | — |
+| Hostname consistency | loopback targets | loopback targets | loopback targets | — |
+| CVE advisories | yes | not assessed (no version), unless the version endpoint is open | not assessed | — |
+| Model integrity, SSRF, agent audit | yes | not assessed | not assessed | — |
+
+With a credential the proxy accepts, a protected target is assessed like an open
+one.
 
 **Auth posture by scope**
 
@@ -166,6 +242,9 @@ an upper bound on the bind address, not proof of external reachability (a firewa
 | `--bearer-token-env` | — | Name of an env var holding the bearer token |
 | `--allow-insecure-token` | off | Permit a credential over `http://` to a non-loopback host |
 | `--require-full-coverage` | off | Exit 3 if any module was skipped or not assessed |
+| `--offline` | off | No third-party requests (`scan`, `infra`) |
+| `--ascii` / `--no-ascii` | auto | Global option, before the command |
+| `--version`, `-V` | — | Print the version and exit |
 
 **Exit codes:** `0` ok · `1` findings at/above `--fail-on` · `2` target unreachable · `3` partial coverage (only with `--require-full-coverage`).
 
@@ -207,6 +286,9 @@ JSON output (`--output json`) also carries `overall_severity`, `reasons`,
 (`issues`, `assessment`: `full` | `partial` | `none` | `na`, `reason`), and a `scan` block (`target`, `credentials`:
 `supplied` | `none`). stdout is pure JSON; decoration goes to stderr.
 
+`INFO` means nothing above informational level fired (1.1.x reported `LOW`
+here), so `--fail-on low` no longer fails a clean scan.
+
 ## Compliance Export
 
 `--profile` maps findings to regulatory controls and outputs per-framework
@@ -221,7 +303,12 @@ tables with control IDs and remediation guidance.
 
 Findings include `auth_posture`, `tls`, `ssrf`, `template_injection`, the agent
 checks, and `network_exposure` (reachable beyond loopback without verified access
-control; EU AI Act Art. 15, SOC2 CC6.6). A static bearer token at a proxy is
+control; EU AI Act Art. 15, SOC2 CC6.6) and `known_vulnerabilities` (advisories
+that affect your version; unverified ones are listed as not assessed). HIPAA has
+no mapping for template injection, injection surface or known vulnerabilities.
+Control IDs were checked against published framework text for 1.2.0 (NIST AI
+RMF 1.0); which finding falls under which control is this tool's
+interpretation, not a compliance determination. A static bearer token at a proxy is
 single-factor and does not satisfy an MFA expectation (HIPAA note).
 
 ## OWASP LLM Top 10 2026 Coverage
@@ -240,7 +327,7 @@ single-factor and does not satisfy an MFA expectation (HIPAA note).
 git clone https://github.com/Minnsl1/llmsec-dev.git
 cd llmsec-dev
 uv sync --dev
-uv run pytest tests/ -v    # 201 tests
+uv run pytest tests/ -v
 uv run ollama-scan scan
 ```
 

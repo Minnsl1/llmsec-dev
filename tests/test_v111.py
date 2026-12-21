@@ -212,7 +212,17 @@ def test_markdown_and_json_agree(capsys):
     out = capsys.readouterr().out
     assert sev != "CRITICAL"
     assert "Coverage:** partial" in out
-    assert "✅ OK" not in out.split("OWASP")[0].replace("config_harden | ✅ OK", "")
+    rows = {}
+    for line in out.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("|") and len(cells) == 2:
+            rows[cells[0]] = cells[1]
+    report.render(NO_DATA_FINDINGS, fmt="json", profile="general", meta={})
+    doc = json.loads(capsys.readouterr().out)
+    for name in ("infra_scan", "model_verify", "ssrf_probe", "agent_audit"):
+        assert doc["module_status"][name]["assessment"] in ("none", "na"), name
+        assert "OK" not in rows[name], (name, rows[name])
+    assert rows["config_harden"] == "✅ OK"
 
 
 def test_json_carries_module_status(capsys):
@@ -353,7 +363,7 @@ def test_windows_hides_linux_blocks(capsys):
     assert out["platform"] == "windows"
     assert "systemd" not in text.lower() and "ufw" not in text.lower()
     assert "Windows:" in text and "reverse_proxy" in text
-    assert out["templates"] == ["caddy_reverse_proxy", "windows_note"]
+    assert out["templates"] == ["caddy_reverse_proxy", "nginx_reverse_proxy", "traefik_reverse_proxy", "windows_note", "container_note"]
 
 
 def test_linux_hides_windows_note(capsys):
@@ -361,7 +371,7 @@ def test_linux_hides_windows_note(capsys):
     text = capsys.readouterr().out
     assert "systemd" in text.lower() and "ufw" in text.lower()
     assert "Windows:" not in text
-    assert out["templates"] == ["systemd_unit", "caddy_reverse_proxy", "ufw_rules"]
+    assert out["templates"] == ["systemd_unit", "caddy_reverse_proxy", "nginx_reverse_proxy", "traefik_reverse_proxy", "ufw_rules", "container_note"]
 
 
 def test_remediation_uses_observed_port_not_hardcoded(capsys):
@@ -485,7 +495,7 @@ def test_ssrf_html_with_dialog_is_not_vulnerable(front_end):
     out = ssrf_probe.run(front_end("html"))
     assert all(p["result"] == "unknown" for p in out["probes"])
     assert out["status"] == "NOT_ASSESSED"
-    assert report._severity({"ssrf_probe": out}) == "LOW"
+    assert report._severity({"ssrf_probe": out}) == "INFO"
 
 
 def test_ssrf_dialog_keyword_in_html_body_directly():

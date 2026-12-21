@@ -9,10 +9,12 @@ Compliance maps:
 """
 from __future__ import annotations
 
+import html
 import json
 from datetime import datetime
 from pathlib import Path
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich.panel import Panel
 from ollama_scan.modules.compliance_export import (
@@ -75,7 +77,7 @@ def _module_has_issues(data) -> bool:
     return False
 
 
-_RANK = {"LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
+_RANK = {"INFO": -1, "LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
 
 MODULE_KEYS = ("infra_scan", "model_verify", "ssrf_probe", "agent_audit", "config_harden")
 
@@ -103,6 +105,8 @@ def _severity_with_reasons(findings: dict) -> tuple[str, list[str]]:
         ))
     if infra.get("tls", {}).get("status") == "WARN":
         hits.append(("MEDIUM", "plaintext HTTP while the port is reachable beyond loopback"))
+    if infra.get("hostname_consistency", {}).get("status") == "WARN":
+        hits.append(("MEDIUM", "front end answers inconsistently across hostnames"))
     if any(p.get("status") == "WARN" for p in infra.get("port_exposure", [])):
         hits.append(("MEDIUM", "additional LLM ports open on a non-loopback host"))
     if any(p.get("result") == "VULNERABLE" for p in findings.get("ssrf_probe", {}).get("probes", [])):
@@ -113,8 +117,18 @@ def _severity_with_reasons(findings: dict) -> tuple[str, list[str]]:
         if r.get("status") == "CHANGED":
             hits.append(("CRITICAL", "model digest changed since baseline"))
             break
+    advisories = _advisories(infra)
+    affected = [a for a in advisories if a.get("status") == "AFFECTED"]
+    if affected:
+        worst = max((a.get("severity", "MEDIUM") for a in affected), key=lambda s: _RANK.get(s, _RANK["MEDIUM"]))
+        hits.append((worst, f"{len(affected)} advisories affect the detected Ollama version"))
+    if len(advisories) > len(affected):
+        hits.append((
+            "LOW",
+            f"{len(advisories) - len(affected)} advisories with no recorded fixed version (applicability unverified)",
+        ))
     if not hits:
-        return "LOW", []
+        return "INFO", []
     hits.sort(key=lambda h: -_RANK[h[0]])
     return hits[0][0], [f"{lvl}: {why}" for lvl, why in hits]
 
@@ -122,6 +136,11 @@ def _severity_with_reasons(findings: dict) -> tuple[str, list[str]]:
 def _severity(findings: dict) -> str:
     """Determine overall severity from results."""
     return _severity_with_reasons(findings)[0]
+
+
+def _advisories(data) -> list[dict]:
+    """Advisories carried by a module result (only infra_scan has any)."""
+    return (data.get("cves") or []) if isinstance(data, dict) else []
 
 
 def _module_not_assessed(data) -> bool:
@@ -181,6 +200,8 @@ def module_assessment(data, name: str | None = None) -> tuple[str, str]:
 def _module_label(data, name: str | None = None) -> str:
     if _module_has_issues(data):
         return "⚠ Issues Found"
+    if _advisories(data):
+        return "⚠ Advisories"
     level, reason = module_assessment(data, name)
     if level == "none":
         return "➖ Not assessed"
@@ -214,6 +235,8 @@ def module_status(findings: dict) -> dict:
     for name, data in findings.items():
         level, why = module_assessment(data, name)
         out[name] = {"issues": _module_has_issues(data), "assessment": level, "reason": why}
+        if _advisories(data):
+            out[name]["advisories"] = len(_advisories(data))
     return out
 
 
@@ -272,6 +295,17 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
     for module, data in findings.items():
         lines.append(f"| {module} | {_module_label(data, module)} |")
 
+    found = _advisories(findings.get("infra_scan"))
+    if found:
+        lines += ["", "---", "", "## Known Vulnerability Advisories", ""]
+        for a in found:
+            aliases = f" ({', '.join(a['aliases'])})" if a.get("aliases") else ""
+            lines.append(f"- {a['id']}{aliases} — {a['status']}: {escape(a.get('summary', ''))}")
+            lines.append(f"  {a.get('url', '')}")
+        if any(a["status"] != "AFFECTED" for a in found):
+            lines += ["", "UNVERIFIED: the database records no fixed version, so whether this version is "
+                          "affected is unknown. Check the upstream advisory."]
+
     lines += [
         "",
         "---",
@@ -303,6 +337,7 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
         "HIGH": "#e67e22",
         "MEDIUM": "#f39c12",
         "LOW": "#2ecc71",
+        "INFO": "#3498db",
     }.get(sev, "#95a5a6")
 
     # Build findings rows
@@ -359,12 +394,27 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
         </table>
         """
 
+    advisory_rows = "".join(
+        f"<tr><td><a href=\"{html.escape(a.get('url', ''))}\">{html.escape(a['id'])}</a></td>"
+        f"<td>{html.escape(a['status'])}</td><td>{html.escape(a.get('summary', ''))}</td></tr>\n"
+        for a in _advisories(findings.get("infra_scan"))
+    )
+    advisory_section = ""
+    if advisory_rows:
+        advisory_section = f"""
+        <h2>Known Vulnerability Advisories</h2>
+        <table>
+          <thead><tr><th>Advisory</th><th>Status</th><th>Summary</th></tr></thead>
+          <tbody>{advisory_rows}</tbody>
+        </table>
+        """
+
     coverage_html = ""
     if cov:
         detail = "; ".join(cov["reasons"])
         coverage_html = f"<p><strong>Coverage:</strong> {cov['coverage']}" + (f" — {detail}" if detail else "") + "</p>"
 
-    html = f"""<!DOCTYPE html>
+    document = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -397,6 +447,7 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
   </table>
 
   {sha256_section}
+  {advisory_section}
 
   <h2>OWASP LLM Top 10 2026 Mapping</h2>
   <table>
@@ -409,7 +460,7 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
   </div>
 </body>
 </html>"""
-    return html
+    return document
 
 
 def _extract_compliance_findings(findings: dict) -> dict:
@@ -476,6 +527,9 @@ def _extract_compliance_findings(findings: dict) -> dict:
             flat["injection_surface"] = inj_status.upper()
 
     infra = findings.get("infra_scan", {})
+    if _advisories(infra):
+        affected = any(a.get("status") == "AFFECTED" for a in _advisories(infra))
+        flat["known_vulnerabilities"] = "WARN" if affected else "UNVERIFIED"
     if infra.get("cve_check", {}).get("status") == "NOT_ASSESSED":
         flat["cve_lookup"] = "NOT_ASSESSED"
     if infra.get("port_exposure_check", {}).get("status") == "NOT_ASSESSED":
@@ -556,7 +610,7 @@ def render(
         if compliance_result:
             console.print(render_compliance_markdown(compliance_result, na))
 
-    color = {"CRITICAL": "red", "HIGH": "orange1", "MEDIUM": "yellow", "LOW": "green"}.get(sev, "white")
+    color = {"CRITICAL": "red", "HIGH": "orange1", "MEDIUM": "yellow", "LOW": "green", "INFO": "cyan"}.get(sev, "white")
     console.print(Panel.fit(
         f"[bold {color}]Overall Severity: {sev}[/bold {color}]",
         border_style=color,

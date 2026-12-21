@@ -181,9 +181,9 @@ def test_cleartext_credential_allowed_with_override_loopback_or_https():
     target.require_secure_transport("http://ollama.lan:11434", {}, False)  # no credential, nothing to protect
 
 
-def test_req_kwargs_disables_redirects_only_when_authenticated():
-    assert target.req_kwargs(None) == {}
-    assert target.req_kwargs({}) == {}
+def test_req_kwargs_always_disables_redirects():
+    assert target.req_kwargs(None) == {"allow_redirects": False}
+    assert target.req_kwargs({}) == {"allow_redirects": False}
     kw = target.req_kwargs({"Authorization": "Bearer t"})
     assert kw["allow_redirects"] is False and kw["headers"]["Authorization"] == "Bearer t"
 

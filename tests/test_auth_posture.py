@@ -131,12 +131,12 @@ def test_open_loopback_only_has_finding_key_and_bypass_note():
 
 def test_loopback_only_open_has_no_severity():
     findings = {"infra_scan": {"auth": {"status": "INFO", "scope": "loopback_only"}, "tls": {"status": "INFO"}}}
-    assert report._severity(findings) == "LOW"
+    assert report._severity(findings) == "INFO"
 
 
 def test_vulnerable_with_loopback_scope_is_not_critical():
     findings = {"infra_scan": {"auth": {"status": "VULNERABLE", "scope": "loopback_only"}}}
-    assert report._severity(findings) == "LOW"
+    assert report._severity(findings) == "INFO"
 
 
 def test_vulnerable_beyond_loopback_is_critical_with_reason():
@@ -152,7 +152,7 @@ def test_warn_unknown_scope_is_medium():
 
 
 def test_binding_exposure_is_a_real_severity_input():
-    # exposed beyond loopback and auth not verified -> not LOW any more
+    # exposed beyond loopback and auth not verified -> not INFO any more
     findings = {
         "infra_scan": {"auth": {"status": "unknown", "scope": "beyond_loopback"}},
         "config_harden": {"binding": {"status": "VULNERABLE", "scope": "beyond_loopback"}},
@@ -165,7 +165,7 @@ def test_exposed_but_challenged_is_not_a_finding():
         "infra_scan": {"auth": {"status": "ok", "challenge": True, "scope": "beyond_loopback"}},
         "config_harden": {"binding": {"status": "VULNERABLE", "scope": "beyond_loopback"}},
     }
-    assert report._severity(findings) == "LOW"
+    assert report._severity(findings) == "INFO"
 
 
 def test_binding_vulnerable_with_no_infra_result_is_critical():
@@ -189,7 +189,7 @@ def test_tls_warn_for_non_loopback_http():
 
 def test_tls_info_does_not_raise_severity():
     findings = {"infra_scan": {"tls": {"status": "INFO"}}}
-    assert report._severity(findings) == "LOW"
+    assert report._severity(findings) == "INFO"
 
 
 # ---------------------------------------------------------------------------
@@ -324,9 +324,6 @@ def test_credentials_not_sent_to_osv():
     with patch("ollama_scan.modules.infra_scan.requests.post", return_value=_resp(200, json_body={"vulns": []})) as post:
         infra_scan._lookup_cve("0.5.0")
     assert "headers" not in post.call_args.kwargs
-    with patch("ollama_scan.modules.model_verify.requests.post", return_value=_resp(200, json_body={"vulns": []})) as post:
-        model_verify._lookup_model_cve("llama3")
-    assert "headers" not in post.call_args.kwargs
 
 
 def test_credentials_sent_to_target_requests_in_every_module():
@@ -356,10 +353,10 @@ def test_credentials_sent_to_target_requests_in_every_module():
 
 
 def test_anonymous_requests_carry_no_headers_kwarg():
-    """Without a credential the request shape is unchanged (no stray headers/redirect override)."""
+    """Without a credential no headers are attached, and redirects are still not followed."""
     with patch("ollama_scan.modules.model_verify.requests.get", return_value=_resp(200, json_body={"models": []})) as g:
         model_verify._fetch_models("http://h:1")
-    assert "headers" not in g.call_args.kwargs and "allow_redirects" not in g.call_args.kwargs
+    assert "headers" not in g.call_args.kwargs and g.call_args.kwargs["allow_redirects"] is False
 
 
 def test_no_global_session_headers_leak():

@@ -1,0 +1,310 @@
+{
+ "vulns": [
+  {
+   "id": "GO-2025-3557",
+   "summary": "Ollama Allocation of Resources Without Limits or Throttling vulnerability in github.com/ollama/ollama",
+   "aliases": [
+    "CVE-2025-0315",
+    "GHSA-fccc-8m69-8r78"
+   ],
+   "database_specific": {
+    "url": "https://pkg.go.dev/vuln/GO-2025-3557",
+    "review_status": "REVIEWED"
+   },
+   "affected": [
+    {
+     "package": {
+      "name": "github.com/ollama/ollama",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/github.com/ollama/ollama"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://vuln.go.dev/ID/GO-2025-3557.json"
+     }
+    }
+   ]
+  },
+  {
+   "id": "GO-2025-3558",
+   "summary": "Ollama Allows Out-of-Bounds Read in github.com/ollama/ollama",
+   "aliases": [
+    "CVE-2024-12055",
+    "GHSA-89qx-m49c-8crf"
+   ],
+   "database_specific": {
+    "review_status": "REVIEWED",
+    "url": "https://pkg.go.dev/vuln/GO-2025-3558"
+   },
+   "affected": [
+    {
+     "package": {
+      "name": "github.com/ollama/ollama",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/github.com/ollama/ollama"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://vuln.go.dev/ID/GO-2025-3558.json"
+     }
+    }
+   ]
+  },
+  {
+   "id": "GO-2025-3559",
+   "summary": "Ollama Divide By Zero vulnerability in github.com/ollama/ollama",
+   "aliases": [
+    "CVE-2025-0317",
+    "GHSA-9gcr-28rp-cc24"
+   ],
+   "database_specific": {
+    "review_status": "REVIEWED",
+    "url": "https://pkg.go.dev/vuln/GO-2025-3559"
+   },
+   "affected": [
+    {
+     "package": {
+      "name": "github.com/ollama/ollama",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/github.com/ollama/ollama"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://vuln.go.dev/ID/GO-2025-3559.json"
+     }
+    }
+   ]
+  },
+  {
+   "id": "GO-2025-3582",
+   "summary": "Ollama Denial of Service (DoS) via Null Pointer Dereference in github.com/ollama/ollama",
+   "aliases": [
+    "CVE-2025-0312",
+    "GHSA-p2wh-w96x-w232"
+   ],
+   "database_specific": {
+    "url": "https://pkg.go.dev/vuln/GO-2025-3582",
+    "review_status": "REVIEWED"
+   },
+   "affected": [
+    {
+     "package": {
+      "name": "github.com/ollama/ollama",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/github.com/ollama/ollama"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://vuln.go.dev/ID/GO-2025-3582.json"
+     }
+    }
+   ]
+  },
+  {
+   "id": "GO-2025-3689",
+   "summary": "Ollama Divide by Zero Vulnerability in github.com/ollama/ollama",
+   "aliases": [
+    "CVE-2024-8063",
+    "GHSA-2xf2-gjm6-g2c6"
+   ],
+   "database_specific": {
+    "review_status": "REVIEWED",
+    "url": "https://pkg.go.dev/vuln/GO-2025-3689"
+   },
+   "affected": [
+    {
+     "package": {
+      "name": "github.com/ollama/ollama",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/github.com/ollama/ollama"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://vuln.go.dev/ID/GO-2025-3689.json"
+     }
+    }
+   ]
+  },
+  {
+   "id": "GO-2025-3695",
+   "summary": "Ollama Server Vulnerable to Denial of Service (DoS) Attack in github.com/ollama/ollama",
+   "aliases": [
+    "CVE-2025-1975",
+    "GHSA-wrh5-cmwx-q2qr"
+   ],
+   "database_specific": {
+    "review_status": "REVIEWED",
+    "url": "https://pkg.go.dev/vuln/GO-2025-3695"
+   },
+   "affected": [
+    {
+     "package": {
+      "name": "github.com/ollama/ollama",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/github.com/ollama/ollama"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://vuln.go.dev/ID/GO-2025-3695.json"
+     }
+    }
+   ]
+  },
+  {
+   "id": "GO-2025-3824",
+   "summary": "Ollama vulnerable to Cross-Domain Token Exposure in github.com/ollama/ollama",
+   "aliases": [
+    "CVE-2025-51471",
+    "GHSA-x9hg-5q6g-q3jr"
+   ],
+   "database_specific": {
+    "review_status": "REVIEWED",
+    "url": "https://pkg.go.dev/vuln/GO-2025-3824"
+   },
+   "affected": [
+    {
+     "package": {
+      "name": "github.com/ollama/ollama",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/github.com/ollama/ollama"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://vuln.go.dev/ID/GO-2025-3824.json"
+     }
+    }
+   ]
+  },
+  {
+   "id": "GO-2025-4251",
+   "summary": "Ollama has missing authentication enabling attackers to perform model management operations in github.com/ollama/ollama",
+   "aliases": [
+    "CVE-2025-63389",
+    "GHSA-f6mr-38g8-39rg"
+   ],
+   "database_specific": {
+    "review_status": "REVIEWED",
+    "url": "https://pkg.go.dev/vuln/GO-2025-4251"
+   },
+   "affected": [
+    {
+     "package": {
+      "name": "github.com/ollama/ollama",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/github.com/ollama/ollama"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://vuln.go.dev/ID/GO-2025-4251.json"
+     }
+    }
+   ]
+  },
+  {
+   "id": "GO-2026-5750",
+   "summary": "Ollama is Vulnerable to Path Traversal in github.com/ollama/ollama",
+   "aliases": [
+    "CVE-2026-7020",
+    "GHSA-x99g-8v8j-25j2"
+   ],
+   "database_specific": {
+    "url": "https://pkg.go.dev/vuln/GO-2026-5750",
+    "review_status": "REVIEWED"
+   },
+   "affected": [
+    {
+     "package": {
+      "name": "github.com/ollama/ollama",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/github.com/ollama/ollama"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://vuln.go.dev/ID/GO-2026-5750.json"
+     }
+    }
+   ]
+  }
+ ]
+}

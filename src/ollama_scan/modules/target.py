@@ -94,6 +94,17 @@ def local_addresses() -> list[str]:
     return addrs
 
 
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _describe_address(addr: str) -> str:
+    try:
+        cgnat = ipaddress.ip_address(addr) in _CGNAT
+    except ValueError:
+        cgnat = False
+    return f"{addr} (CGNAT range, used by Tailscale)" if cgnat else addr
+
+
 def classify_scope(host: str) -> dict:
     """
     Classify how widely the target port is bound.
@@ -125,7 +136,7 @@ def classify_scope(host: str) -> dict:
     if open_on:
         return {
             "scope": SCOPE_BEYOND,
-            "evidence": f"port {port} accepts TCP connections on non-loopback address(es): {', '.join(open_on)}",
+            "evidence": f"port {port} accepts TCP connections on non-loopback address(es): {', '.join(_describe_address(a) for a in open_on)}",
         }
     return {
         "scope": SCOPE_LOOPBACK,
@@ -249,9 +260,12 @@ def require_secure_transport(host: str, headers: dict | None, allow_insecure: bo
 
 
 def req_kwargs(headers: dict | None) -> dict:
-    """requests kwargs for a target request: empty when anonymous, else headers + no redirects."""
+    """
+    requests kwargs for a target request. Redirects are never followed: they can
+    lead off the target (a login provider, say) and would hide the challenge.
+    """
     if not headers:
-        return {}
+        return {"allow_redirects": False}
     return {"headers": headers, "allow_redirects": False}
 
 
@@ -299,6 +313,16 @@ def unexpected_detail(response, what: str, reason: str) -> str:
     if isinstance(server, str) and server:
         parts.append(f"Server: {server}")
     return f"HTTP {response.status_code} but {what} is not an Ollama response ({reason}; {', '.join(parts)})"
+
+
+def not_ollama_detail(response, what: str) -> str:
+    """Plain-language reason for a status code that no Ollama endpoint should give."""
+    code = response.status_code
+    if code in (301, 302, 303, 307, 308):
+        return f"HTTP {code} redirect (not followed) — likely a login page or auth front end"
+    if code == 404:
+        return f"HTTP 404 from {what} — reachable, but not an Ollama API"
+    return f"HTTP {code} from {what}"
 
 
 def parse_ollama(response, key: str, kind: type):

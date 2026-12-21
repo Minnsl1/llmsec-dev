@@ -12,6 +12,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich import print as rprint
 
+from ollama_scan import console_encoding, get_version
 from ollama_scan.modules import infra_scan, model_verify, ssrf_probe, agent_audit, config_harden, report, target
 
 app = typer.Typer(
@@ -22,9 +23,29 @@ app = typer.Typer(
 
 console = Console()
 
+
+def _print_version(value: bool) -> None:
+    if value:
+        typer.echo(f"ollama-scan {get_version()}")
+        raise typer.Exit()
+
+
+@app.callback()
+def _root(
+    ctx: typer.Context,
+    version: bool = typer.Option(
+        False, "--version", "-V", callback=_print_version, is_eager=True, help="Show the version and exit."),
+    ascii_output: bool = typer.Option(
+        None, "--ascii/--no-ascii", envvar="OLLAMA_SCAN_ASCII",
+        help="Plain ASCII output. Default: automatic for piped output on a non-UTF-8 Windows console."),
+) -> None:
+    """🔐 Security scanner for self-hosted LLM infrastructure."""
+    if console_encoding.should_use_ascii(ascii_output):
+        ctx.call_on_close(console_encoding.install())
+
 _FORMATS = ("markdown", "json", "html")
 # Severity ordering for --fail-on; "never" disables severity-based failure.
-_SEVERITY_RANK = {"LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
+_SEVERITY_RANK = {"INFO": -1, "LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
 EXIT_FINDINGS = 1
 EXIT_UNREACHABLE = 2
 EXIT_PARTIAL_COVERAGE = 3
@@ -41,6 +62,8 @@ TokenEnvOpt = Annotated[str, typer.Option(
     "--bearer-token-env", help="Name of an environment variable holding the bearer token.")]
 InsecureOpt = Annotated[bool, typer.Option(
     "--allow-insecure-token", help="Allow sending a credential over cleartext http:// to a non-loopback target.")]
+OfflineOpt = Annotated[bool, typer.Option(
+    "--offline", help="Make no third-party requests; the CVE check is reported as not assessed.")]
 HostOpt = Annotated[str, typer.Option("--host", "-H", help="Ollama API base URL.")]
 FailOnOpt = Annotated[str, typer.Option(
     "--fail-on", help="Exit 1 if overall severity is at least: low | medium | high | critical | never")]
@@ -92,7 +115,7 @@ def _resolve_headers(host, header, bearer_token, bearer_token_env, allow_insecur
 
 def _banner():
     console.print(Panel.fit(
-        "[bold cyan]ollama-scan[/bold cyan]  [dim]v1.1.1[/dim]\n"
+        f"[bold cyan]ollama-scan[/bold cyan]  [dim]v{get_version()}[/dim]\n"
         "[dim]LLM Infrastructure Security Scanner[/dim]",
         border_style="cyan",
     ))
@@ -100,7 +123,7 @@ def _banner():
 
 def _validate_fail_on(fail_on: str) -> str:
     fail_on = fail_on.lower()
-    if fail_on != "never" and fail_on.upper() not in _SEVERITY_RANK:
+    if fail_on not in ("low", "medium", "high", "critical", "never"):
         raise typer.BadParameter("must be one of: low, medium, high, critical, never", param_hint="--fail-on")
     return fail_on
 
@@ -117,6 +140,7 @@ def scan(
     bearer_token: TokenOpt = None,
     bearer_token_env: TokenEnvOpt = None,
     allow_insecure_token: InsecureOpt = False,
+    offline: OfflineOpt = False,
     require_full_coverage: bool = typer.Option(
         False, "--require-full-coverage",
         help="Exit 3 if any module was skipped or could not assess the target (e.g. it requires credentials)."),
@@ -142,7 +166,7 @@ def scan(
         console.print(f"[bold]Credentials:[/bold] {target.credentials_label(headers)}\n")
 
         if "infra" not in skip:
-            results["infra_scan"] = infra_scan.run(host, headers=headers)
+            results["infra_scan"] = infra_scan.run(host, headers=headers, offline=offline)
             if _target_unreachable(results["infra_scan"]):
                 console.print(f"[bold red]✗ {_unreachable_message(host, results['infra_scan'])}[/bold red]")
                 raise typer.Exit(EXIT_UNREACHABLE)
@@ -177,13 +201,14 @@ def scan(
         raise typer.Exit(EXIT_PARTIAL_COVERAGE)
 
 
-def _run_single(name, module, host, fail_on, header, bearer_token, bearer_token_env, allow_insecure_token):
+def _run_single(name, module, host, fail_on, header, bearer_token, bearer_token_env, allow_insecure_token,
+                **module_options):
     """Run one module with the same credential handling and exit codes as ``scan``."""
     fail_on = _validate_fail_on(fail_on)
     headers = _resolve_headers(host, header, bearer_token, bearer_token_env, allow_insecure_token)
     _banner()
     if name == "infra_scan":
-        result = module.run(host, verbose=True, headers=headers)
+        result = module.run(host, verbose=True, headers=headers, **module_options)
         if _target_unreachable(result):
             console.print(f"[bold red]✗ {_unreachable_message(host, result)}[/bold red]")
             raise typer.Exit(EXIT_UNREACHABLE)
@@ -201,9 +226,10 @@ def _run_single(name, module, host, fail_on, header, bearer_token, bearer_token_
 @app.command("infra")
 def cmd_infra(host: HostOpt = "http://localhost:11434", fail_on: FailOnOpt = "high", header: HeaderOpt = [],
               bearer_token: TokenOpt = None, bearer_token_env: TokenEnvOpt = None,
-              allow_insecure_token: InsecureOpt = False):
+              allow_insecure_token: InsecureOpt = False, offline: OfflineOpt = False):
     """Run only the infra-scan module."""
-    _run_single("infra_scan", infra_scan, host, fail_on, header, bearer_token, bearer_token_env, allow_insecure_token)
+    _run_single("infra_scan", infra_scan, host, fail_on, header, bearer_token, bearer_token_env, allow_insecure_token,
+                offline=offline)
 
 
 @app.command("model")

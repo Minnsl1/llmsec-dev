@@ -5,8 +5,6 @@ Covers:
 - _scan_chat_template: clean template → no hits
 - _scan_chat_template: template with "ignore previous" → flagged
 - _list_local_models: ConnectionError → empty list returned
-- _lookup_model_cve: network error → empty list (graceful)
-- _lookup_model_cve: OSV returns vulns → parsed correctly
 - _check_model_integrity: no digest → NO_DIGEST status
 - _check_model_integrity: new model → NEW status, baseline stored
 - _check_model_integrity: same digest → VERIFIED
@@ -25,7 +23,6 @@ import requests
 from ollama_scan.modules.model_verify import (
     _check_model_integrity,
     _list_local_models,
-    _lookup_model_cve,
     _scan_chat_template,
 )
 
@@ -64,70 +61,6 @@ def test_list_models_empty():
         mock_get.side_effect = requests.ConnectionError("refused")
         result = _list_local_models("http://127.0.0.1:11434")
     assert result == []
-
-
-# ---------------------------------------------------------------------------
-# _lookup_model_cve
-# ---------------------------------------------------------------------------
-
-
-def test_lookup_model_cve_network_error():
-    """Network error during OSV query → returns empty list gracefully."""
-    with patch("ollama_scan.modules.model_verify.requests.post") as mock_post:
-        mock_post.side_effect = requests.ConnectionError("network unreachable")
-        result = _lookup_model_cve("llama3.1")
-    assert result == []
-
-
-def test_lookup_model_cve_timeout():
-    """Timeout during OSV query → returns empty list gracefully."""
-    with patch("ollama_scan.modules.model_verify.requests.post") as mock_post:
-        mock_post.side_effect = requests.Timeout("timed out")
-        result = _lookup_model_cve("qwen3:8b")
-    assert result == []
-
-
-def test_lookup_model_cve_no_vulns():
-    """OSV returns empty vulns array → empty list."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = {"vulns": []}
-    with patch("ollama_scan.modules.model_verify.requests.post", return_value=mock_resp):
-        result = _lookup_model_cve("llama3.1")
-    assert result == []
-
-
-def test_lookup_model_cve_found():
-    """OSV returns a vuln → parsed with id, severity, summary."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = {
-        "vulns": [
-            {
-                "id": "GHSA-xxxx-yyyy-zzzz",
-                "summary": "Critical RCE in fake-model package",
-                "database_specific": {"severity": "CRITICAL"},
-            }
-        ]
-    }
-    with patch("ollama_scan.modules.model_verify.requests.post", return_value=mock_resp):
-        result = _lookup_model_cve("fake-model")
-    assert len(result) == 1
-    assert result[0]["id"] == "GHSA-xxxx-yyyy-zzzz"
-    assert result[0]["severity"] == "CRITICAL"
-    assert "RCE" in result[0]["summary"]
-
-
-def test_lookup_model_cve_strips_version_tag():
-    """Model name like 'qwen3:8b' → queries with base name 'qwen3'."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = {"vulns": []}
-    with patch("ollama_scan.modules.model_verify.requests.post", return_value=mock_resp) as mock_post:
-        _lookup_model_cve("qwen3:8b")
-    call_kwargs = mock_post.call_args
-    payload = call_kwargs[1]["json"] if call_kwargs[1] else call_kwargs[0][1]
-    assert payload["package"]["name"] == "qwen3"
 
 
 # ---------------------------------------------------------------------------

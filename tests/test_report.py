@@ -4,7 +4,7 @@ Tests for ollama_scan.modules.report
 Covers:
 - _severity: VULNERABLE auth → "CRITICAL"
 - _severity: TLS WARN only → "MEDIUM"
-- _severity: clean findings → "LOW"
+- _severity: clean findings → "INFO"
 - _render_markdown: output contains expected headers and content
 """
 from __future__ import annotations
@@ -41,15 +41,15 @@ def test_severity_medium_on_tls_warn():
     assert _severity(findings) == "MEDIUM"
 
 
-def test_severity_low_on_clean():
-    """No vulnerabilities found → severity is LOW."""
+def test_severity_info_on_clean():
+    """No vulnerabilities found → severity is INFO."""
     findings = {
         "infra_scan": {
             "auth": {"status": "ok"},
             "tls": {"status": "ok"},
         }
     }
-    assert _severity(findings) == "LOW"
+    assert _severity(findings) == "INFO"
 
 
 # ---------------------------------------------------------------------------

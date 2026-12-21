@@ -3,7 +3,6 @@ Module 2 — Model Integrity & Supply Chain
 
 Checks:
 - SHA256 verification against Ollama manifest (baseline stored in ~/.ollama-scan/model-baselines.json)
-- CVE lookup via OSV API for model package names
 - GGUF chat template scanner: detect hidden instructions / injected system prompts
 - Provenance check: official registry vs unknown source
 - Alert on trailing bytes (nullifAI-class attack)
@@ -20,7 +19,6 @@ from ollama_scan.modules import target
 
 console = Console()
 
-OSV_API = "https://api.osv.dev/v1/query"
 BASELINE_FILE = Path.home() / ".ollama-scan" / "model-baselines.json"
 
 # Known suspicious patterns in GGUF chat templates (prompt injection markers)
@@ -52,9 +50,10 @@ def _fetch_models(host: str, headers: dict | None = None) -> tuple[list[dict], d
             return [m for m in data["models"] if isinstance(m, dict)], None
         if target.is_challenged(r):
             return [], target.challenge_evidence(r)
-        return [], None
+        return [], {"challenge": "unexpected", "status_code": r.status_code,
+                    "detail": target.not_ollama_detail(r, "/api/tags")}
     except Exception:
-        return [], None
+        return [], {"challenge": "unexpected", "detail": "/api/tags could not be read"}
 
 
 def _list_local_models(host: str, headers: dict | None = None) -> list[dict]:
@@ -146,51 +145,6 @@ def _check_model_integrity(model: dict) -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
-# CVE lookup (OSV API)
-# ---------------------------------------------------------------------------
-
-
-# NOTE: This lookup queries the OSV PyPI ecosystem for Ollama model names.
-# Ollama models are GGUF weight files, not Python packages — this will return
-# no results for all standard Ollama models. Retained for forward compatibility
-# only (in case model-specific CVE tracking emerges). Do not interpret empty
-# results as "no vulnerabilities found."
-def _lookup_model_cve(model_name: str) -> list[dict]:
-    """
-    Query OSV.dev for CVEs associated with a model's base name.
-
-    Uses PyPI ecosystem as a reasonable proxy for ML model packages.
-    Most Ollama model names (llama3.1, qwen3:8b, etc.) will return no CVEs
-    — that is expected and correct behaviour.
-    """
-    # Strip version tag, e.g. "qwen3:8b" → "qwen3"
-    base_name = model_name.split(":")[0].split("/")[-1]
-    try:
-        payload = {"package": {"name": base_name, "ecosystem": "PyPI"}}
-        r = requests.post(OSV_API, json=payload, timeout=8)
-        if r.status_code == 200:
-            data, why = target.safe_json(r)
-            if why or not isinstance(data, dict):
-                return []
-            vulns = data.get("vulns", []) or []
-            return [
-                {
-                    "id": v.get("id", "UNKNOWN"),
-                    "severity": (
-                        v.get("database_specific", {}).get("severity", "UNKNOWN")
-                    ),
-                    "summary": v.get("summary", ""),
-                }
-                for v in vulns
-            ]
-        return []
-    except requests.Timeout:
-        return []
-    except Exception:
-        return []
-
-
 def host_label(host: str) -> str:
     return target.display_host(host)
 
@@ -210,7 +164,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         return {
             "status": target.NOT_ASSESSED,
             "reason": challenge["detail"],
-            "models": [], "findings": [], "sha256_results": [], "cve_results": [],
+            "models": [], "findings": [], "sha256_results": [],
         }
     if challenge:
         console.print(
@@ -220,20 +174,19 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         return {
             "status": target.NOT_ASSESSED,
             "reason": f"target challenged (HTTP {challenge['status_code']}) and no accepted credential",
-            "models": [], "findings": [], "sha256_results": [], "cve_results": [],
+            "models": [], "findings": [], "sha256_results": [],
             **{k: v for k, v in challenge.items() if k != "challenge"},
         }
     if not models:
-        console.print("[yellow]No models present (or Ollama unreachable); model checks not applicable.[/yellow]\n")
+        console.print("[yellow]No models present; model checks not applicable.[/yellow]\n")
         return {
             "status": target.NOT_APPLICABLE,
             "reason": "No models present; model checks not applicable",
-            "models": [], "findings": [], "sha256_results": [], "cve_results": [],
+            "models": [], "findings": [], "sha256_results": [],
         }
 
     injection_findings: list[dict] = []
     sha256_results: list[dict] = []
-    cve_results: list[dict] = []
 
     # --- Template injection + SHA256 table ---
     integrity_table = Table(
@@ -277,40 +230,14 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
 
     console.print(integrity_table)
 
-    # --- CVE lookup table ---
-    cve_table = Table(
-        title="Model CVE Lookup (OSV.dev)",
-        show_header=True,
-        header_style="bold cyan",
+    console.print(
+        "[dim]Model CVE lookup: not applicable — Ollama models are not tracked in CVE databases; "
+        "model names are not sent to any third party.[/dim]"
     )
-    cve_table.add_column("Model", style="dim")
-    cve_table.add_column("CVE Status")
-    cve_table.add_column("Detail")
-
-    for model in models:
-        name = model.get("name", "unknown")
-        vulns = _lookup_model_cve(name)
-        cve_results.append({"model": name, "cves": vulns})
-
-        if vulns:
-            cve_table.add_row(
-                name,
-                f"[bold red]{len(vulns)} CVE(s)[/bold red]",
-                vulns[0]["summary"][:60] if vulns[0]["summary"] else vulns[0]["id"],
-            )
-        else:
-            cve_table.add_row(
-                name,
-                "[green]No CVEs found[/green]",
-                "No CVEs found in PyPI index (note: Ollama models are not tracked in PyPI CVE databases)",
-            )
-
-    console.print(cve_table)
     console.print()
 
     return {
         "models": [m.get("name") for m in models],
         "findings": injection_findings,
         "sha256_results": sha256_results,
-        "cve_results": cve_results,
     }

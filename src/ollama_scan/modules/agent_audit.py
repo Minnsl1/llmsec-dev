@@ -61,9 +61,10 @@ def _fetch_running_models(host: str, headers: dict | None = None) -> tuple[list[
             return [m.get("name", "unknown") for m in data["models"] if isinstance(m, dict)], None
         if target.is_challenged(r):
             return [], target.challenge_evidence(r)
-        return [], None
+        return [], {"challenge": "unexpected", "status_code": r.status_code,
+                    "detail": target.not_ollama_detail(r, "/api/ps")}
     except Exception:
-        return [], None
+        return [], {"challenge": "unexpected", "detail": "/api/ps could not be read"}
 
 
 def _get_running_models(host: str, headers: dict | None = None) -> list[str]:

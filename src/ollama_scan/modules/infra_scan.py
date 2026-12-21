@@ -16,10 +16,11 @@ from urllib.parse import urlparse
 
 import requests
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich import print as rprint
 
-from ollama_scan.modules import target
+from ollama_scan.modules import advisories, target
 
 console = Console()
 
@@ -31,7 +32,7 @@ OTHER_LLM_PORT_HINTS = {
     8000: "commonly vLLM / OpenAI-compatible server",
     1234: "default LM Studio port",
 }
-OSV_API = "https://api.osv.dev/v1/query"
+CONSOLE_ADVISORY_ROWS = 5
 
 
 def _unreachable(exc: Exception, host: str, **extra) -> dict:
@@ -56,7 +57,10 @@ def _check_version(host: str, headers: dict | None = None) -> dict:
             return {"status": "ok", "version": data["version"]}
         if target.is_challenged(r):
             return {"status": "challenged", "version": None, **target.challenge_evidence(r)}
-        return {"status": "error", "version": None, "detail": f"HTTP {r.status_code}"}
+        result = {"status": "error", "version": None, "detail": target.not_ollama_detail(r, "/api/version")}
+        if r.status_code == 404:
+            result.update(status="unknown", challenge="unexpected")
+        return result
     except (requests.ConnectionError, requests.Timeout) as e:
         # A read timeout means the peer accepted the connection but never
         # answered; nothing is assessable there, so it counts as unreachable.
@@ -97,8 +101,11 @@ def _check_auth(host: str, headers: dict | None = None, scope: str | None = None
             return {**base, "status": "unknown", "status_code": r.status_code, "challenge": "redirect",
                     "detail": (f"HTTP {r.status_code} redirect (not followed) — likely a login page or auth "
                                "front end; the target could not be assessed anonymously")}
-        return {**base, "status": "unknown", "status_code": r.status_code,
-                "detail": f"HTTP {r.status_code}"}
+        result = {**base, "status": "unknown", "status_code": r.status_code,
+                  "detail": target.not_ollama_detail(r, "/api/tags")}
+        if r.status_code == 404:
+            result["challenge"] = "unexpected"
+        return result
     except (requests.ConnectionError, requests.Timeout) as e:
         return {**base, **_unreachable(e, host)}
     except Exception:
@@ -205,45 +212,12 @@ def _check_tls(host: str, scope: str | None = None) -> dict:
 
 def _lookup_cve(version: str) -> list[dict]:
     """
-    Query OSV API for Ollama CVEs matching the detected version.
-    Uses the Go ecosystem since Ollama is a Go binary.
-    Returns a list of CVE dicts; empty list if none found or on error.
+    Advisories for the detected Ollama version (see ``advisories.lookup``).
+    Raises ``advisories.CveLookupError`` when OSV cannot be consulted.
     """
     if not version or version == "unknown":
         return []
-    try:
-        payload = {
-            "version": version,
-            "package": {"name": "github.com/ollama/ollama", "ecosystem": "Go"},
-        }
-        r = requests.post(OSV_API, json=payload, timeout=10)
-        if r.status_code == 200:
-            data, why = target.safe_json(r)
-            if why or not isinstance(data, dict):
-                return []
-            vulns = data.get("vulns", []) or []
-            return [
-                {
-                    "id": v.get("id", "UNKNOWN"),
-                    "severity": (
-                        v.get("database_specific", {}).get("severity")
-                        or v.get("severity", [{}])[0].get("score", "UNKNOWN")
-                        if v.get("severity")
-                        else "UNKNOWN"
-                    ),
-                    "summary": v.get("summary", "No summary available"),
-                }
-                for v in vulns
-            ]
-        return []
-    except requests.Timeout:
-        console.print("[yellow]  CVE lookup timed out — skipping.[/yellow]")
-        return []
-    except requests.ConnectionError:
-        console.print("[yellow]  CVE lookup unreachable — skipping.[/yellow]")
-        return []
-    except Exception:
-        return []
+    return advisories.lookup(version)
 
 
 def _port_open(host: str, port: int) -> bool:
@@ -309,7 +283,43 @@ def _check_port_exposure(host: str) -> list[dict]:
     return findings
 
 
-def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
+LOOPBACK_NAMES = ("localhost", "127.0.0.1", "[::1]")
+
+
+def _anonymous_status(url: str) -> int | None:
+    try:
+        return requests.get(url, timeout=3, allow_redirects=False).status_code
+    except requests.RequestException:
+        return None
+
+
+def _check_hostname_consistency(host: str) -> dict | None:
+    """
+    Send the same anonymous ``GET /api/tags`` to every loopback name of the
+    target port. A front end that matches on Host can protect one name and not
+    another. No credential is ever attached. None for non-loopback targets.
+    """
+    parsed = urlparse(host if "://" in host else f"http://{host}")
+    if not target.is_loopback_host(parsed.hostname or ""):
+        return None
+    scheme = parsed.scheme or "http"
+    port = parsed.port or (443 if scheme == "https" else 11434)
+    urls = [f"{scheme}://{name}:{port}/api/tags" for name in LOOPBACK_NAMES]
+    with ThreadPoolExecutor(max_workers=len(urls)) as pool:
+        codes = list(pool.map(_anonymous_status, urls))
+    observed = {name: code for name, code in zip(LOOPBACK_NAMES, codes) if code is not None}
+    if len(observed) < 2:
+        return {"status": target.NOT_APPLICABLE, "observed": observed,
+                "detail": "Fewer than two loopback names answered; nothing to compare"}
+    if len(set(observed.values())) > 1:
+        seen = ", ".join(f"{name}: HTTP {code}" for name, code in observed.items())
+        return {"status": "WARN", "observed": observed,
+                "detail": (f"front end answers inconsistently across hostnames ({seen}) — "
+                           "auth may only apply to some host names")}
+    return {"status": "ok", "observed": observed, "detail": f"Same answer on {', '.join(observed)}"}
+
+
+def run(host: str, verbose: bool = False, headers: dict | None = None, offline: bool = False) -> dict:
     """Run all infra-scan checks and return results dict."""
     console.rule("[cyan]Module 1 — Infrastructure Scan[/cyan]")
 
@@ -320,10 +330,21 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     tls_result = _check_tls(host, scope_info["scope"])
     scope_info["severity"] = "INFO" if scope_info["scope"] == target.SCOPE_LOOPBACK else "WARN"
     port_findings = _check_port_exposure(host)
+    consistency = _check_hostname_consistency(host)
 
     version = version_result.get("version")
     target_down = version_result["status"] == "unreachable" and auth_result["status"] == "unreachable"
-    cve_results = _lookup_cve(version) if version else []
+    cve_results: list[dict] = []
+    cve_skip_reason = None
+    if offline:
+        cve_skip_reason = "offline mode"
+    elif not version:
+        cve_skip_reason = "Version unavailable — CVE check skipped"
+    else:
+        try:
+            cve_results = _lookup_cve(version)
+        except advisories.CveLookupError as e:
+            cve_skip_reason = str(e)
 
     # Display table
     table = Table(title="Infra Scan Results", show_header=True, header_style="bold cyan")
@@ -348,17 +369,25 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     table.add_row("Scope", _status_color(scope_info["severity"]), f"{scope_info['scope']} — {scope_info['evidence']}")
     table.add_row("Auth Posture", _status_color(auth_result["status"]), auth_result["detail"])
     table.add_row("TLS", _status_color(tls_result["status"]), tls_result["detail"])
+    if consistency:
+        table.add_row("Hostnames", _status_color(consistency["status"]), escape(consistency["detail"]))
 
     if cve_results:
-        cve_summary = f"{len(cve_results)} CVE(s) found"
-        table.add_row("CVEs", "[bold red]FOUND[/bold red]", cve_summary)
-        for cve in cve_results:
-            table.add_row("", f"[red]{cve['id']}[/red]", cve["summary"][:80])
+        affected = sum(1 for c in cve_results if c["status"] == advisories.AFFECTED)
+        unverified = len(cve_results) - affected
+        label = "[bold red]AFFECTED[/bold red]" if affected else "[yellow]UNVERIFIED[/yellow]"
+        counts = [f"{affected} affecting this version"] if affected else []
+        if unverified:
+            counts.append(f"{unverified} with applicability unverified (no fixed version recorded)")
+        table.add_row("CVEs", label, "; ".join(counts))
+        for cve in cve_results[:CONSOLE_ADVISORY_ROWS]:
+            table.add_row("", cve["id"], f"{escape(cve['summary'][:80])}\n{cve['url']}")
+        if len(cve_results) > CONSOLE_ADVISORY_ROWS:
+            table.add_row("", "", f"and {len(cve_results) - CONSOLE_ADVISORY_ROWS} more (all listed in the report)")
+    elif cve_skip_reason:
+        table.add_row("CVEs", "[yellow]NOT_ASSESSED[/yellow]", cve_skip_reason)
     else:
-        if version:
-            table.add_row("CVEs", "[green]CLEAN[/green]", "No known CVEs")
-        else:
-            table.add_row("CVEs", "[yellow]NOT_ASSESSED[/yellow]", "Version unavailable — CVE check skipped")
+        table.add_row("CVEs", "[green]CLEAN[/green]", "No known CVEs")
 
     if port_findings:
         for pf in port_findings:
@@ -386,8 +415,10 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         "port_exposure": port_findings,
         "scope": scope_info,
     }
-    if not version and not cve_results:
-        result["cve_check"] = {"status": target.NOT_ASSESSED, "detail": "Version unavailable — CVE check skipped"}
+    if consistency:
+        result["hostname_consistency"] = consistency
+    if cve_skip_reason:
+        result["cve_check"] = {"status": target.NOT_ASSESSED, "detail": cve_skip_reason}
     if target_down and not port_findings:
         result["port_exposure_check"] = {"status": target.NOT_ASSESSED, "detail": "Target unreachable — port exposure not assessed"}
     return result
