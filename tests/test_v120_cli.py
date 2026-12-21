@@ -1,6 +1,7 @@
 """v1.2.0: --version (C7), ASCII fallback (C6), hostname consistency (B7)."""
 from __future__ import annotations
 
+import re
 import io
 import os
 import shutil
@@ -53,7 +54,8 @@ def test_version_flag_exits_before_anything_else(args):
 
 
 def test_version_in_help():
-    assert "--version" in runner.invoke(app, ["--help"]).output
+    # CI forces colour, which puts escape codes inside option names
+    assert "--version" in re.sub(r"\x1b\[[0-9;]*m", "", runner.invoke(app, ["--help"]).output)
 
 
 def test_version_falls_back_without_package_metadata():
