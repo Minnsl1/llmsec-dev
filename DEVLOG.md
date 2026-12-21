@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-12-21 — v1.2.2
+
+**Status:** version bumped, not tagged or published, awaiting audit
+
+No new features. The PyPI project page was empty for every release so far (no description, links, license or classifiers); this release fixes the package metadata, the docs and one advisory gap.
+
+**Package metadata**
+- `pyproject.toml` now sets `readme`, `license = "MIT"` with `license-files`, keywords, classifiers and project URLs (Source, Issues, Changelog). The description now says Ollama: "Security scanner for local Ollama deployments"
+- No `License ::` classifier, because the SPDX `license` expression replaces it
+
+**Fixed**
+- An OSV range whose `fixed`, `last_affected` or `introduced` value is not a version (`"abc"`, `""`, `" 9.0.0"`) was dropped silently: the value compared as 0.0.0, so the range never matched and the scan could read "No known CVEs". It is now listed as `UNVERIFIED` ("range has an unparseable version"), unless another range of the same advisory shows the version as affected. This was fixed in code, not documented as a gap; the note in the v1.2.1 entry that malformed OSV answers are `NOT_ASSESSED` was too broad for this case
+
+**Docs**
+- README: model integrity records the digest Ollama reports (not a hash of weight files), and says where the baseline file is and how to reset it. The licence line and the licence badge link no longer use a personal name or a relative path
+- `SECURITY.md` added. It points to GitHub's private vulnerability reporting, which must be switched on in the repository settings for the link to work
+- DEVLOG: the development host name and a personal name were removed from old entries (history is not rewritten)
+
+**Not addressed**
+- Arrays nested more than three levels inside a tool list (listed as a known gap in v1.2.1, which said it would be fixed here) are still not caught, so a tool in such a list can be missed and read as clean. It was not part of this release's brief and moves to the next one
+
+---
+
 ## 2026-12-21 — v1.2.1
 
 **Status:** ✅ live on PyPI (2026-12-21), tagged `v1.2.1` at `a05280f`, 504 tests passing on Windows, CI green
@@ -290,7 +313,7 @@ Auth-posture / protected-target redesign (brief: `llmsec-claude-code-brief-2026-
 - pytest artifact files (`.openclaw/tmp/`) included in commit accidentally — add to `.gitignore` before next release
 
 ### Environment
-- OS: Windows NT 10.0 x64 (MinnsWorkstation)
+- OS: Windows NT 10.0 x64 (<dev-host>)
 - Python: 3.14.6 | uv: 0.13.14 | pytest: 9.2.0
 
 ---
@@ -319,7 +342,7 @@ Auth-posture / protected-target redesign (brief: `llmsec-claude-code-brief-2026-
 **PyPI:** Published `ollama-scan 0.3.0` via twine
 
 ### Environment
-- OS: Windows NT 10.0 x64 (MinnsWorkstation)
+- OS: Windows NT 10.0 x64 (<dev-host>)
 - Python: 3.14.6 | uv: 0.13.14 | pytest: 9.2.0
 
 ---
@@ -352,7 +375,7 @@ Auth-posture / protected-target redesign (brief: `llmsec-claude-code-brief-2026-
 **PyPI:** Published `ollama-scan 0.2.0` via twine
 
 ### Environment
-- OS: Windows NT 10.0 x64 (MinnsWorkstation)
+- OS: Windows NT 10.0 x64 (<dev-host>)
 - Python: 3.14.6 | uv: 0.13.14 | pytest: 9.2.0
 
 ---
@@ -379,11 +402,11 @@ Auth-posture / protected-target redesign (brief: `llmsec-claude-code-brief-2026-
 - Phase 1: README ✅, pytest suite ✅, CI workflow ✅
 
 ### Remaining Phase 1 items
-- [ ] Register PyPI account + claim `ollama-scan` package name ⚠️ **MANUAL — Lateef must do this**
+- [x] Register PyPI account + claim `ollama-scan` package name (done)
 - [ ] Publish to PyPI (after registration)
 
 ### Environment
-- OS: Windows NT 10.0 x64 (MinnsWorkstation)
+- OS: Windows NT 10.0 x64 (<dev-host>)
 - Python: 3.14.6 | uv: 0.13.14 | pytest: 9.2.0
 
 ---
@@ -477,7 +500,7 @@ uv run ollama-scan scan --output json
 - [ ] Add `.gitignore` and GitHub Actions CI workflow
 
 ### Environment
-- OS: Windows NT 10.0 x64 (MinnsWorkstation)
+- OS: Windows NT 10.0 x64 (<dev-host>)
 - Python: 3.14.6
 - uv: 0.13.14
 - ollama running locally at: `http://localhost:11434`

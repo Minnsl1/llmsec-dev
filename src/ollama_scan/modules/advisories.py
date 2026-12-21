@@ -21,6 +21,7 @@ UNVERIFIED = "UNVERIFIED"
 NOT_ASSESSED = target.NOT_ASSESSED
 MALFORMED_NOTE = "malformed advisory data"
 NO_EVENTS_NOTE = "range has no events"
+BAD_VERSION_NOTE = "range has an unparseable version — verify against the upstream advisory"
 UNVERIFIED_NOTE = (
     "affects all versions per Go vuln DB; no fixed version recorded — verify against the upstream advisory"
 )
@@ -34,7 +35,18 @@ class CveLookupError(Exception):
 
 
 _VERSION_RE = re.compile(r"v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})([-+][0-9A-Za-z.+-]{1,64})?")
+_RANGE_VERSION_RE = re.compile(r"v?[0-9]{1,9}(\.[0-9]{1,9}){0,2}([-+][0-9A-Za-z.+-]{1,64})?")
 MAX_PAGES = 10
+
+
+def _has_unusable_version(events: list[dict]) -> bool:
+    """True if a boundary in the range cannot be compared (it would read as 0.0.0 and drop the advisory)."""
+    return any(
+        not _RANGE_VERSION_RE.fullmatch(value)
+        for event in events
+        for key, value in event.items()
+        if key in ("introduced", "fixed", "last_affected")
+    )
 
 
 def _require_version(version: str) -> None:
@@ -98,6 +110,9 @@ def classify(vuln: dict, version: str) -> tuple[str, str] | None:
             events = rng.get("events") or []
             if not any("introduced" in e for e in events):
                 statuses.append((UNVERIFIED, NO_EVENTS_NOTE))
+                continue
+            if _has_unusable_version(events):
+                statuses.append((UNVERIFIED, BAD_VERSION_NOTE))
                 continue
             status = _range_status(events, version)
             if status == AFFECTED:

@@ -4,7 +4,7 @@ Security scanner for self-hosted Ollama infrastructure.
 
 [![CI](https://github.com/Minnsl1/llmsec-dev/actions/workflows/ci.yml/badge.svg)](https://github.com/Minnsl1/llmsec-dev/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/ollama-scan)](https://pypi.org/project/ollama-scan/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Minnsl1/llmsec-dev/blob/main/LICENSE)
 [![Python 3.14+](https://img.shields.io/badge/python-3.14%2B-blue)](https://python.org)
 
 ---
@@ -45,9 +45,15 @@ as *unexpected* — never as an unauthenticated Ollama — and the target is
 not clean.
 
 **Module 2 — Model Integrity**
-Scans GGUF modelfile templates for injection patterns. On first run, records
-a SHA256 baseline for each model's weight file; subsequent runs detect
-tampering.
+Scans GGUF modelfile templates for injection patterns. The scanner does not
+hash weight files. It records the digest Ollama reports for each model
+(`/api/tags`) the first time it sees the model, and later runs compare against
+it, so a model that was replaced or re-pulled shows as `CHANGED`.
+
+The baseline is written by the scanner to `~/.ollama-scan/model-baselines.json`
+(model name to digest, created by the first scan). A
+`CHANGED` result does not update it: after a legitimate update, delete that
+model's entry, or the whole file, to start a new baseline on the next scan.
 
 **Module 3 — SSRF Probe**
 Sends safe loopback payloads to `/api/pull` to determine whether Ollama
@@ -207,7 +213,7 @@ scanner switches to ASCII on its own. To keep the Unicode output, run
 | Status | Meaning | Severity |
 |--------|---------|----------|
 | `AFFECTED` | The advisory has a fixed or last-affected version and yours is inside the range | From the advisory, at least MEDIUM |
-| `UNVERIFIED` | No fixed version is recorded, so the database cannot say whether your version is affected | LOW |
+| `UNVERIFIED` | No fixed version is recorded, a range has no events, or a version in a range cannot be compared, so the database cannot say whether your version is affected | LOW |
 | `NOT_ASSESSED` | No parseable `X.Y.Z` release version (including the `0.0.0` placeholder), OSV unreachable or answering with an incomplete or malformed result, or `--offline` | none |
 
 Advisories of either kind show as **⚠ Advisories**, never OK. Many Go
@@ -357,4 +363,4 @@ uv run ollama-scan scan
 
 ## License
 
-MIT — Lateef Minns
+MIT — llmsec contributors
