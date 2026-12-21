@@ -97,6 +97,14 @@ def _probe_reachable(host: str, headers: dict | None) -> str | None:
         return None  # reachable, just odd; modules report their own errors
 
 
+def _check_host(host: str) -> str:
+    """The validated, normalised ``--host``; a usage error (never echoing the host) when it cannot be used."""
+    try:
+        return target.check_host(host)
+    except target.HostError as e:
+        raise typer.BadParameter(str(e), param_hint="--host")
+
+
 def _resolve_headers(host, header, bearer_token, bearer_token_env, allow_insecure_token) -> dict:
     """Build the per-target credential headers; usage error (never echoing values) on bad input."""
     token = bearer_token
@@ -155,6 +163,7 @@ def scan(
     if output not in _FORMATS:
         raise typer.BadParameter(f"must be one of: {', '.join(_FORMATS)}", param_hint="--output")
     fail_on = _validate_fail_on(fail_on)
+    host = _check_host(host)
     headers = _resolve_headers(host, header, bearer_token, bearer_token_env, allow_insecure_token)
 
     results = {}
@@ -205,6 +214,7 @@ def _run_single(name, module, host, fail_on, header, bearer_token, bearer_token_
                 **module_options):
     """Run one module with the same credential handling and exit codes as ``scan``."""
     fail_on = _validate_fail_on(fail_on)
+    host = _check_host(host)
     headers = _resolve_headers(host, header, bearer_token, bearer_token_env, allow_insecure_token)
     _banner()
     if name == "infra_scan":

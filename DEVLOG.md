@@ -5,6 +5,32 @@
 
 ---
 
+## 2026-12-21 — v1.2.3
+
+**Status:** version bumped, not tagged or published, awaiting audit
+
+**A hostile model could hide a tool from the agent audit in every earlier version (1.2.2 and before).** A tool list whose schema had arrays nested more than three levels deep (counting the `tools` array), or one with `[` or `]` inside a description string, was not matched at all, so a `bash` or `exec` tool in it was never seen and the model read as clean. The agent audit now parses the list as JSON from its opening bracket, so nesting depth and brackets in strings no longer matter. If you scan models you do not control, re-run the agent audit with 1.2.3.
+
+Theme: never trust the target. No new features.
+
+**Fixed**
+- Tool extraction (`agent_audit`): `"tools"` / `"functions"` values are read with `raw_decode`, any nesting. The 100-level limit (`MAX_SCHEMA_DEPTH`) and the `RecursionError` handling are kept: both are `NOT_ASSESSED` ("schema exceeds recursion limit"), still unless a high-risk tool was found
+- **Unparseable tool list decision:** a `"tools": [` / `"functions": [` value that is not valid JSON is reported (`NOT_ASSESSED`, "tool list could not be parsed") rather than treated as prose. Skipping it is the same false-clean as the evasion above. Cost: a prompt that merely contains a broken JSON-looking `"tools": [` now reads Not assessed (coverage `partial`) instead of clean. Text with `"tools"` not followed by `[` is still ordinary prose. After 10 failed parses the scan of that text stops and says so
+- Standalone definitions (`"name"` next to `"parameters"`) were missed when the object held a nested object or a brace inside a string. They are now found by a one-pass scan that skips strings and tracks object depth
+- Scan time: 100 KB of `{` followed by repeated `"name":"a",` took 2.4 s and grew with the square of the size (a 176 KB prompt measured 7.5 s). The cause was the standalone-definition regex, not the tools-list one. It is now linear (0.01 s at 100 KB, about 0.4 s at 1 MB in the worst shape tried). Text longer than `MAX_SCAN_CHARS` (1,000,000 characters) is read up to that point and the model is `NOT_ASSESSED` ("text too large to scan fully") unless a high-risk tool was already found. The cap is a precaution; nothing measured needs it to stay fast
+- Error messages: any `ValueError` from a request was reported as "malformed redirect". A header or token with a character outside Latin-1 (a pasted curly quote) is now refused up front as a usage error (exit 2) without echoing it, and an invalid `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` is reported as a proxy problem. A hostile `Location` header still says "malformed redirect"
+- `--host`: validated once for every command. A malformed value (`http://[bad`, port `99999` or `abc`, empty, spaces, over 2048 characters, a non-http scheme) is a usage error (exit 2, no traceback, the value is never printed because it may hold a password). Empty, blank and spaced values used to exit 0 without scanning anything
+- A `--host` without a scheme (`localhost`, `localhost:11434`, `[::1]:11434`) was not scanned: the Version and Auth rows read `error` and the run exited 0. `http://` is now added, and a trailing `/` removed
+- Stale text: the `model_verify` docstring listed SHA256 verification against a manifest, a provenance check and a trailing-bytes check that the code does not do, and a comment said the baseline is updated on a changed digest. The code compares the digest Ollama reports with a stored baseline and does not update it on `CHANGED` (as the README says). Comments only, no behaviour change
+- Tests added for: OSV redirects are not followed. The netrc and proxy tests for anonymous probes already existed (`tests/test_v121.py`) and were not duplicated
+
+**Not changed**
+- The "Known gaps" list of v1.2.1 (SSRF partial assessment, corrupt baseline file, `NO_DIGEST`, port-check timeouts, bogus-token control) is untouched
+- An object that holds both a `name` and a `parameters` key is read as a tool definition even if it is not one (a JSON schema property literally called `name` with a string value, next to `parameters`); a property whose value is an object is not
+- Not run against a real Ollama in this environment (none was running); templates of real tool-capable models were not checked for a literal `"tools": [` that would now read Not assessed
+
+---
+
 ## 2026-12-21 — v1.2.2
 
 **Status:** ✅ live on PyPI (2026-12-21), tagged `v1.2.2` at `a9352fd`, 528 tests passing on Windows, CI green. GitHub Releases published for v1.2.0, v1.2.1 and v1.2.2 (latest)
@@ -24,7 +50,7 @@ No new features. The PyPI project page was empty for every release so far (no de
 - DEVLOG: the development host name and a personal name were removed from old entries (history is not rewritten)
 
 **Not addressed**
-- Arrays nested more than three levels inside a tool list (listed as a known gap in v1.2.1, which said it would be fixed here) are still not caught, so a tool in such a list can be missed and read as clean. It was not part of this release's brief and moves to the next one
+- Arrays nested more than three levels inside a tool list (listed as a known gap in v1.2.1, which said it would be fixed here) were not fixed in this release; it was not part of this release's brief. **Fixed in v1.2.3.**
 
 ---
 
@@ -36,7 +62,7 @@ No new features. The PyPI project page was empty for every release so far (no de
 
 **Audit fixes (brief #6)**
 - A `Location` header that cannot be parsed crashed the scan; the target is now unreachable, "malformed redirect" (exit 2)
-- A tool schema with objects nested more than 100 levels is `NOT_ASSESSED` for that model (a high-risk tool found in it still warns). Known gap, to be fixed in v1.2.2: arrays nested more than three levels, counting the `tools` array itself, are not caught, so a tool in such a list can be missed and read as clean
+- A tool schema with objects nested more than 100 levels is `NOT_ASSESSED` for that model (a high-risk tool found in it still warns). Known gap, to be fixed in v1.2.2: arrays nested more than three levels, counting the `tools` array itself, are not caught, so a tool in such a list can be missed and read as clean (moved to v1.2.3)
 - An `/api/show` reply with no `modelfile`, `template` or `system` text is `NOT_ASSESSED`; it had read as CLEAN with full coverage
 - An advisory with a non-object `package`, a non-ASCII version or a surrogate in its id is listed as `NOT_ASSESSED` instead of crashing the scan
 - An affected range with no events is `UNVERIFIED`; the advisory had been dropped

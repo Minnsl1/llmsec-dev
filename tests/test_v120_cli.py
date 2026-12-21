@@ -35,7 +35,7 @@ PROJECT_VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="ut
 
 
 def test_every_version_string_agrees():
-    assert ollama_scan.__version__ == PROJECT_VERSION == metadata.version("ollama-scan") == "1.2.2"
+    assert ollama_scan.__version__ == PROJECT_VERSION == metadata.version("ollama-scan") == "1.2.3"
     from ollama_scan import cli
     with cli.console.capture() as capture:
         cli._banner()

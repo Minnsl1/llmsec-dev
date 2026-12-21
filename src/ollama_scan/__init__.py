@@ -1,6 +1,6 @@
 from importlib import metadata
 
-__version__ = "1.2.2"
+__version__ = "1.2.3"
 
 
 def get_version() -> str:

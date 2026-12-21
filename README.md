@@ -69,6 +69,9 @@ model and checks (reported as **Not assessed** if the target requires credential
 
 - *Tool schema privilege* — extracts embedded tool definitions (OpenAI-style
   JSON), flags high-risk tools: `bash`, `exec`, `file_write`, `browser`, etc.
+  A tool list that cannot be parsed, nests more than 100 levels, or sits in text
+  over 1,000,000 characters makes the model **Not assessed** (unless a high-risk
+  tool was already found), never clean.
 - *Inter-agent trust* — detects unvalidated delegation patterns (`delegate`,
   `multi-agent`, `forward to`) in the absence of explicit validation language
 - *Injection surface* — identifies external content ingestion keywords in
@@ -254,7 +257,7 @@ an upper bound on the bind address, not proof of external reachability (a firewa
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--host`, `-H` | `http://localhost:11434` | Ollama API base URL |
+| `--host`, `-H` | `http://localhost:11434` | Ollama API base URL (`http://` is assumed when there is no scheme; an invalid value exits 2) |
 | `--output`, `-o` | `markdown` | `markdown` / `json` / `html` |
 | `--report-file`, `-f` | — | Output file path (HTML) |
 | `--profile`, `-p` | `general` | Compliance profile (see below) |

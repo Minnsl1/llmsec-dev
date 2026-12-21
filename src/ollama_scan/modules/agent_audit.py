@@ -126,6 +126,53 @@ def _too_deep(value) -> bool:
     return False
 
 
+# Text longer than this is only read up to this point, and the model is then
+# NOT_ASSESSED (unless a high-risk tool was already found). Real modelfiles,
+# system prompts and templates are a few tens of kilobytes.
+MAX_SCAN_CHARS = 1_000_000
+TOO_LARGE = "text too large to scan fully"
+UNPARSEABLE = "tool list could not be parsed"
+MAX_LIST_FAILURES = 10  # each failed parse can cost up to the whole text
+
+_TOOLS_KEY = re.compile(r'"(?:tools|functions)"\s*:\s*(?=\[)')
+_JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*(?:"|\Z)|[{}]', re.DOTALL)  # a string (to the end if unclosed) or a brace
+_COLON = re.compile(r"\s*:\s*")
+_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"', re.DOTALL)
+_decoder = json.JSONDecoder()
+
+
+def _standalone_names(text: str) -> list[str]:
+    """
+    Names of objects that carry both a ``"name": "<text>"`` and a ``"parameters"``
+    key, wherever they sit. One pass; strings are skipped as units, so braces or
+    brackets inside them are inert and the time is linear in the text.
+    """
+    names: list[str] = []
+    stack: list[list] = []  # one [name, has_parameters] per open object
+    for match in _JSON_TOKEN.finditer(text):
+        token = match.group()
+        if token == "{":
+            stack.append([None, False])
+        elif token == "}":
+            if stack:
+                name, has_parameters = stack.pop()
+                if name and has_parameters:
+                    names.append(name)
+        elif stack and len(token) > 1 and token.endswith('"'):
+            colon = _COLON.match(text, match.end())
+            if not colon:
+                continue
+            key = token[1:-1]
+            if key == "parameters":
+                stack[-1][1] = True
+            elif key == "name" and stack[-1][0] is None:
+                value = _STRING.match(text, colon.end())
+                if value:
+                    stack[-1][0] = value.group(1)
+    names.extend(name for name, has_parameters in stack if name and has_parameters)  # unclosed objects
+    return names
+
+
 def _extract_tool_names(text: str, problems: list[str] | None = None) -> list[str]:
     """
     Heuristic: scan text for embedded JSON tool/function schemas and extract tool names.
@@ -135,12 +182,16 @@ def _extract_tool_names(text: str, problems: list[str] | None = None) -> list[st
     if not text:
         return []
 
+    problems = [] if problems is None else problems
+    if len(text) > MAX_SCAN_CHARS:
+        problems.append(TOO_LARGE)
+        text = text[:MAX_SCAN_CHARS]
+
     names: list[str] = []
     seen: set[str] = set()
-    problems = [] if problems is None else problems
 
-    def _add(n: str) -> None:
-        if n and n not in seen:
+    def _add(n) -> None:
+        if isinstance(n, str) and n and n not in seen:
             seen.add(n)
             names.append(n)
 
@@ -151,36 +202,37 @@ def _extract_tool_names(text: str, problems: list[str] | None = None) -> list[st
             # OpenAI-style: {"type": "function", "function": {"name": ...}}
             fn = item.get("function")
             if isinstance(fn, dict) and fn.get("name"):
-                _add(str(fn["name"]))
+                _add(fn["name"])
             # Simple style: {"name": "tool_name", "parameters": ...}
             elif item.get("name"):
-                _add(str(item["name"]))
+                _add(item["name"])
 
-    # Pattern 1: "tools": [...] or "functions": [...]
-    # Use a regex to find the array values (handles moderate nesting)
-    for match in re.finditer(
-        r'"(?:tools|functions)"\s*:\s*(\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\])',
-        text,
-        re.DOTALL,
-    ):
+    # Pattern 1: "tools": [...] or "functions": [...]. The value is parsed as JSON from
+    # its "[", so any nesting and any brackets inside strings are handled. An
+    # unreadable list is reported, never skipped: that would read as clean.
+    resume = failures = 0
+    for match in _TOOLS_KEY.finditer(text):
+        if match.start() < resume:  # inside a list that was already read
+            continue
         try:
-            tools_list = json.loads(match.group(1))
-            if isinstance(tools_list, list):
-                if _too_deep(tools_list):
-                    problems.append(TOO_DEEP)
-                _walk_items(tools_list)
+            tools_list, resume = _decoder.raw_decode(text, match.end())
         except RecursionError:
             problems.append(TOO_DEEP)
-        except (json.JSONDecodeError, ValueError):
-            pass
+        except ValueError:
+            problems.append(UNPARSEABLE)
+        else:
+            if _too_deep(tools_list):
+                problems.append(TOO_DEEP)
+            _walk_items(tools_list)
+            continue
+        failures += 1
+        if failures >= MAX_LIST_FAILURES:
+            problems.append(UNPARSEABLE)
+            break
 
-    # Pattern 2: standalone tool definition with "name" adjacent to "parameters"
-    for match in re.finditer(
-        r'\{[^{}]*"name"\s*:\s*"([^"]+)"[^{}]*"parameters"\s*:',
-        text,
-        re.DOTALL,
-    ):
-        _add(match.group(1))
+    # Pattern 2: a standalone tool definition (a name next to its parameters)
+    for name in _standalone_names(text):
+        _add(name)
 
     return names
 
@@ -211,7 +263,7 @@ def _audit_tool_schema(host: str, models: list[str], headers: dict | None = None
         tool_names = _extract_tool_names(text_to_scan, problems)
         # A high-risk tool that was found still counts; the depth only rules out "clean".
         if problems and not any(t.lower() in HIGH_RISK_TOOLS for t in tool_names):
-            failed[model] = {"status": target.NOT_ASSESSED, "detail": problems[0]}
+            failed[model] = {"status": target.NOT_ASSESSED, "detail": "; ".join(dict.fromkeys(problems))}
             continue
 
         if not tool_names:

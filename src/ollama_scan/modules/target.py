@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import ipaddress
+import re
 import socket
 import ssl
 import unicodedata
@@ -39,6 +40,48 @@ NOT_ASSESSED = "NOT_ASSESSED"
 
 def _parse(host: str):
     return urlparse(host if "://" in host else f"http://{host}")
+
+
+class HostError(ValueError):
+    """Bad ``--host`` input. Messages never contain the host, which may carry a password."""
+
+
+_HOST_RE = re.compile(r"[A-Za-z0-9_]([A-Za-z0-9_.-]*[A-Za-z0-9_])?")
+MAX_HOST_CHARS = 2048
+
+
+def check_host(host: str) -> str:
+    """
+    Validate ``--host`` once and return it ready to use: surrounding blanks and a
+    trailing slash removed, ``http://`` added when there is no scheme. Raises
+    :class:`HostError` for anything that cannot be a http(s) address.
+    """
+    host = (host or "").strip()
+    if not host:
+        raise HostError("it is empty")
+    if len(host) > MAX_HOST_CHARS:
+        raise HostError(f"it is longer than {MAX_HOST_CHARS} characters")
+    if any(ord(c) < 33 and c != " " or ord(c) == 127 for c in host) or " " in host:
+        raise HostError("it contains spaces or control characters")
+    if "://" not in host:
+        host = f"http://{host}"
+    try:
+        parsed = urlparse(host)
+        hostname, _ = parsed.hostname, parsed.port  # reading .port is what rejects a bad port
+    except ValueError:
+        raise HostError("it is not a valid URL (check brackets and the port number)") from None
+    if parsed.scheme not in ("http", "https"):
+        raise HostError("the scheme must be http or https")
+    if not hostname:
+        raise HostError("it has no host name")
+    if ":" in hostname:  # an IPv6 literal
+        try:
+            ipaddress.ip_address(hostname.split("%", 1)[0])
+        except ValueError:
+            raise HostError("it has an invalid IPv6 address") from None
+    elif len(hostname) > 253 or not _HOST_RE.fullmatch(hostname):
+        raise HostError("the host name is too long or has characters a host name cannot have")
+    return host.rstrip("/")
 
 
 def hostname_of(host: str) -> str:
@@ -158,37 +201,84 @@ _FAILURE_PRIORITY = ("tls", "dns", "refused", "timeout")
 _REFUSED_ERRNOS = {111, 61, 10061}  # Linux, macOS, Windows
 
 
-class MalformedRedirect(requests.ConnectionError):
+class RequestRejected(requests.ConnectionError):
+    """
+    A request that could not be made or whose answer could not be used, for a
+    reason that is not an ordinary network failure. ``kind`` names the cause so
+    the user is told the truth. Messages never contain a header or credential.
+    """
+
+    kind = "other"
+
+
+class MalformedRedirect(RequestRejected):
     """A 3xx whose Location header cannot be parsed, so the exchange is unusable."""
+
+    kind = "redirect"
+
+
+class BadCredentialText(RequestRejected):
+    """A header or credential holds characters that cannot be sent in an HTTP header."""
+
+    kind = "credential"
+
+
+class BadProxySetting(RequestRejected):
+    """The proxy setting (environment or configuration) is not a usable URL."""
+
+    kind = "proxy"
+
+
+def _raised_in(exc: BaseException, *, requests_function: tuple[str, ...] = (), name_part: str = "") -> bool:
+    """True if the traceback passes through the named requests function, or any function whose name has ``name_part``."""
+    tb = exc.__traceback__
+    while tb is not None:
+        code = tb.tb_frame.f_code
+        if code.co_filename.replace("\\", "/").find("/requests/") >= 0 and code.co_name in requests_function:
+            return True
+        if name_part and name_part in code.co_name:
+            return True
+        tb = tb.tb_next
+    return False
 
 
 def send(call, url: str, **kwargs):
     """
-    ``call(url, **kwargs)`` for any outbound request. requests parses the
-    Location header even when redirects are not followed, and a hostile one
-    raises a bare ValueError; that becomes :class:`MalformedRedirect` here.
+    ``call(url, **kwargs)`` for any outbound request, with the cause of an odd
+    failure named correctly. requests parses the Location header even when
+    redirects are not followed, so a hostile one raises a bare ValueError, which
+    must not be confused with a bad proxy setting or a header that cannot be sent.
     """
     try:
         return call(url, **kwargs)
-    except requests.RequestException as e:
-        if not isinstance(e, requests.exceptions.InvalidURL):
+    except (ValueError, requests.exceptions.InvalidURL) as e:
+        if _raised_in(e, requests_function=("get_redirect_target", "resolve_redirects")):
+            raise MalformedRedirect("malformed redirect") from None
+        if isinstance(e, requests.exceptions.InvalidProxyURL) or _raised_in(e, name_part="prox"):
+            raise BadProxySetting("proxy setting is invalid") from None
+        if isinstance(e, UnicodeEncodeError):
+            raise BadCredentialText("header or credential cannot be sent") from None
+        if isinstance(e, requests.exceptions.InvalidURL):
+            try:
+                requests.Request("GET", url).prepare()
+            except requests.RequestException:
+                raise e from None  # the URL itself is bad
+            raise BadProxySetting("proxy setting is invalid") from None  # the URL is fine, so the proxy is not
+        if isinstance(e, requests.RequestException):
             raise
-        requests.Request("GET", url).prepare()  # a bad URL of our own raises again here
-        raise MalformedRedirect("malformed redirect") from None
-    except ValueError:
-        raise MalformedRedirect("malformed redirect") from None
+        raise RequestRejected("request could not be made") from None
 
 
 def classify_failure(exc: BaseException) -> str:
     """
     Name the kind of connection failure by walking the exception chain:
-    ``redirect | tls | dns | refused | timeout | other``.
+    ``redirect | credential | proxy | tls | dns | refused | timeout | other``.
 
     ReadTimeout counts as ``timeout``: the peer accepted the connection but
     never answered, so nothing could be assessed there either.
     """
-    if isinstance(exc, MalformedRedirect):
-        return "redirect"
+    if isinstance(exc, RequestRejected):
+        return exc.kind
     kinds: set[str] = set()
     seen: set[int] = set()
     stack: list = [exc]
@@ -223,6 +313,8 @@ def failure_message(kind: str, host: str) -> str:
         "tls": f"TLS/SSL error talking to {h}",
         "dns": f"could not resolve the hostname in {h}",
         "redirect": f"malformed redirect: {h} sent a Location header that cannot be parsed",
+        "credential": "a request header or credential contains characters that cannot be sent in an HTTP header",
+        "proxy": "the proxy setting is invalid (check HTTP_PROXY, HTTPS_PROXY and ALL_PROXY)",
     }.get(kind, f"connection to {h} failed")
 
 
@@ -253,6 +345,18 @@ class CredentialError(ValueError):
     """Bad credential input. Messages never contain the credential value."""
 
 
+_UNSENDABLE = "{} contains characters that cannot be sent in an HTTP header (only Latin-1 text can); check for a pasted curly quote or similar"
+
+
+def _sendable(text: str) -> bool:
+    """HTTP header text is sent as Latin-1."""
+    try:
+        text.encode("latin-1")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def build_headers(header_args: list[str] | None, bearer_token: str | None) -> dict[str, str]:
     """Parse repeatable ``"Name: value"`` headers plus an optional bearer token."""
     headers: dict[str, str] = {}
@@ -263,11 +367,15 @@ def build_headers(header_args: list[str] | None, bearer_token: str | None) -> di
             raise CredentialError("--header must look like 'Name: value'")
         if "\r" in value or "\n" in value:
             raise CredentialError("--header value must not contain newlines")
+        if not (_sendable(name) and _sendable(value)):
+            raise CredentialError(_UNSENDABLE.format("--header"))
         headers[name] = value
     if bearer_token:
         token = bearer_token.strip()
         if not token or any(c in token for c in "\r\n"):
             raise CredentialError("bearer token is empty or contains newlines")
+        if not _sendable(token):
+            raise CredentialError(_UNSENDABLE.format("the bearer token"))
         if any(k.lower() == "authorization" for k in headers):
             raise CredentialError("Authorization was given both as --header and as a bearer token")
         headers["Authorization"] = f"Bearer {token}"

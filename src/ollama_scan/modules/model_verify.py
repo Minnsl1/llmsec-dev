@@ -2,10 +2,13 @@
 Module 2 — Model Integrity & Supply Chain
 
 Checks:
-- SHA256 verification against Ollama manifest (baseline stored in ~/.ollama-scan/model-baselines.json)
-- GGUF chat template scanner: detect hidden instructions / injected system prompts
-- Provenance check: official registry vs unknown source
-- Alert on trailing bytes (nullifAI-class attack)
+- Digest baseline: the digest Ollama reports for each model (GET /api/tags) is stored
+  in ~/.ollama-scan/model-baselines.json the first time the model is seen, and later
+  scans compare against it. A different digest is reported as CHANGED; the stored
+  baseline is not updated, so delete the entry (or the file) to accept the change.
+  Weight files are not read or hashed.
+- Chat template scanner: flags injection phrases in each model's template (read with
+  POST /api/show). A model that cannot be read is NOT_ASSESSED, never clean.
 """
 from __future__ import annotations
 
@@ -134,7 +137,7 @@ def _check_model_integrity(model: dict) -> dict:
     if baselines[name] == sha256:
         return {"model": name, "sha256": sha256, "status": "VERIFIED"}
 
-    # Digest changed — update baseline and flag
+    # Digest changed: flag it. The stored baseline is left as it is (see the module docstring).
     return {
         "model": name,
         "sha256": sha256,
