@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlparse
 
 import pytest
 import requests
@@ -283,7 +284,7 @@ def _record_urls(args):
 def test_offline_flag_only_ever_talks_to_the_target(command):
     result, calls = _record_urls([command, "--offline", "--bearer-token", "sekret-token"])
     assert result.exit_code == 0, result.output
-    assert calls and all("osv.dev" not in url for url, _, _ in calls)
+    assert calls and {urlparse(url).hostname for url, _, _ in calls} <= {"localhost", "127.0.0.1", "::1"}
 
 
 def test_token_is_never_sent_to_osv():

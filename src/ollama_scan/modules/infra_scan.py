@@ -60,6 +60,8 @@ def _check_version(host: str, headers: dict | None = None) -> dict:
         result = {"status": "error", "version": None, "detail": target.not_ollama_detail(r, "/api/version")}
         if r.status_code == 404:
             result.update(status="unknown", challenge="unexpected")
+        elif r.status_code in (301, 302, 303, 307, 308):
+            result["status"] = "unknown"
         return result
     except (requests.ConnectionError, requests.Timeout) as e:
         # A read timeout means the peer accepted the connection but never
@@ -215,7 +217,7 @@ def _lookup_cve(version: str) -> list[dict]:
     Advisories for the detected Ollama version (see ``advisories.lookup``).
     Raises ``advisories.CveLookupError`` when OSV cannot be consulted.
     """
-    if not version or version == "unknown":
+    if version is None:
         return []
     return advisories.lookup(version)
 
@@ -338,7 +340,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None, offline: 
     cve_skip_reason = None
     if offline:
         cve_skip_reason = "offline mode"
-    elif not version:
+    elif version is None:
         cve_skip_reason = "Version unavailable — CVE check skipped"
     else:
         try:
@@ -364,7 +366,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None, offline: 
     table.add_row(
         "Version",
         _status_color(version_result["status"]),
-        version or version_result.get("detail") or ("auth required" if version_result["status"] == "challenged" else "—"),
+        escape(version or "") or version_result.get("detail") or ("auth required" if version_result["status"] == "challenged" else "—"),
     )
     table.add_row("Scope", _status_color(scope_info["severity"]), f"{scope_info['scope']} — {scope_info['evidence']}")
     table.add_row("Auth Posture", _status_color(auth_result["status"]), auth_result["detail"])
@@ -385,7 +387,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None, offline: 
         if len(cve_results) > CONSOLE_ADVISORY_ROWS:
             table.add_row("", "", f"and {len(cve_results) - CONSOLE_ADVISORY_ROWS} more (all listed in the report)")
     elif cve_skip_reason:
-        table.add_row("CVEs", "[yellow]NOT_ASSESSED[/yellow]", cve_skip_reason)
+        table.add_row("CVEs", "[yellow]NOT_ASSESSED[/yellow]", escape(cve_skip_reason))
     else:
         table.add_row("CVEs", "[green]CLEAN[/green]", "No known CVEs")
 

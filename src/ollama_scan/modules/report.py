@@ -20,36 +20,39 @@ from rich.panel import Panel
 from ollama_scan.modules.compliance_export import (
     run_compliance_export,
     not_assessed_findings,
+    unmapped_findings,
     render_compliance_markdown,
     render_compliance_json,
 )
 
 console = Console()
 
-# OWASP LLM Top 10 2026 — simplified mapping
+# OWASP LLM Top 10 2026 — IDs and titles as published 2026-08-04:
+# https://github.com/GenAI-Security-Project/GenAI-LLM-Top10/blob/main/2026/README.md
+# Which finding sits under which entry is this tool's interpretation.
 OWASP_MAP = {
     "auth": {
-        "id": "LLM01",
-        "name": "Prompt Injection / Unauthorized Access",
+        "id": None,  # no matching 2026 entry
+        "name": "Unauthenticated API",
         "relevance": "Unauthenticated API = any caller can inject prompts or extract model data.",
     },
     "tls": {
-        "id": "LLM06",
+        "id": "LLM02",
         "name": "Sensitive Information Disclosure",
         "relevance": "Plaintext HTTP exposes inference traffic (prompts, completions) on the network.",
     },
     "ssrf": {
-        "id": "LLM07",
-        "name": "System Prompt Leakage / SSRF",
+        "id": None,  # no matching 2026 entry
+        "name": "SSRF via /api/pull",
         "relevance": "SSRF in /api/pull allows internal network scanning via the Ollama process.",
     },
     "model": {
-        "id": "LLM03",
-        "name": "Training Data Poisoning / Supply Chain",
+        "id": "LLM04",
+        "name": "Supply Chain",
         "relevance": "Tampered GGUF files or injected chat templates compromise model integrity.",
     },
     "agent": {
-        "id": "LLM08",
+        "id": "LLM03",
         "name": "Excessive Agency",
         "relevance": "Agents with unrestricted tool access (shell, file write, network) = critical blast radius.",
     },
@@ -60,21 +63,22 @@ OWASP_MAP = {
 _ISSUE_STATUSES = {"VULNERABLE", "WARN", "FAIL", "ERROR"}
 
 
-def _module_has_issues(data) -> bool:
-    """Recursively walk module findings and return True if any status/result
-    value is in _ISSUE_STATUSES.  Clean results (OK, CLEAN, VERIFIED, SKIPPED,
-    INFO, PASS, …) return False."""
+def _has_status(data, wanted: set[str]) -> bool:
+    """True if any nested status/result value is in ``wanted``."""
     if isinstance(data, dict):
-        for k, v in data.items():
-            if k in ("status", "result") and isinstance(v, str) and v.upper() in _ISSUE_STATUSES:
-                return True
-            if _module_has_issues(v):
-                return True
-    elif isinstance(data, list):
-        for item in data:
-            if _module_has_issues(item):
-                return True
+        return any(
+            (k in ("status", "result") and isinstance(v, str) and v.upper() in wanted) or _has_status(v, wanted)
+            for k, v in data.items()
+        )
+    if isinstance(data, list):
+        return any(_has_status(item, wanted) for item in data)
     return False
+
+
+def _module_has_issues(data) -> bool:
+    """True if the module reported anything in _ISSUE_STATUSES.  Clean results
+    (OK, CLEAN, VERIFIED, SKIPPED, INFO, PASS, …) return False."""
+    return _has_status(data, _ISSUE_STATUSES)
 
 
 _RANK = {"INFO": -1, "LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
@@ -85,6 +89,12 @@ MODULE_KEYS = ("infra_scan", "model_verify", "ssrf_probe", "agent_audit", "confi
 def _severity_with_reasons(findings: dict) -> tuple[str, list[str]]:
     """Overall severity plus the reasons that set it, strongest first."""
     hits: list[tuple[str, str]] = []
+    rated: dict[str, int] = {}  # module -> highest rank a specific rule gave it
+
+    def hit(module: str, level: str, why: str) -> None:
+        hits.append((level, why))
+        rated[module] = max(rated.get(module, -1), _RANK.get(level, _RANK["MEDIUM"]))
+
     infra = findings.get("infra_scan", {})
     auth = infra.get("auth", {})
     auth_status = auth.get("status")
@@ -92,41 +102,51 @@ def _severity_with_reasons(findings: dict) -> tuple[str, list[str]]:
     scope = auth.get("scope") or infra.get("scope", {}).get("scope")
 
     if auth_status == "VULNERABLE" and scope != "loopback_only":
-        hits.append(("CRITICAL", "unauthenticated API reachable beyond loopback"))
+        hit("infra_scan", "CRITICAL", "unauthenticated API reachable beyond loopback")
     elif auth_status == "WARN":
-        hits.append(("MEDIUM", auth.get("detail") or "authentication posture needs review"))
+        hit("infra_scan", "MEDIUM", auth.get("detail") or "authentication posture needs review")
     # Exposure beyond loopback is only a finding when auth is not verified as enforced.
     exposed = binding.get("status") == "VULNERABLE" or scope == "beyond_loopback"
     unexpected = auth.get("challenge") == "unexpected"  # answered, but not as Ollama: nothing to rate
     if exposed and auth_status != "ok" and auth_status != "VULNERABLE" and not unexpected:
-        hits.append((
+        hit(
+            "config_harden" if binding.get("status") == "VULNERABLE" else "infra_scan",
             "CRITICAL" if binding.get("status") == "VULNERABLE" and not auth_status else "HIGH",
             "port is exposed beyond loopback and authentication is not verified",
-        ))
+        )
     if infra.get("tls", {}).get("status") == "WARN":
-        hits.append(("MEDIUM", "plaintext HTTP while the port is reachable beyond loopback"))
+        hit("infra_scan", "MEDIUM", "plaintext HTTP while the port is reachable beyond loopback")
     if infra.get("hostname_consistency", {}).get("status") == "WARN":
-        hits.append(("MEDIUM", "front end answers inconsistently across hostnames"))
+        hit("infra_scan", "MEDIUM", "front end answers inconsistently across hostnames")
     if any(p.get("status") == "WARN" for p in infra.get("port_exposure", [])):
-        hits.append(("MEDIUM", "additional LLM ports open on a non-loopback host"))
+        hit("infra_scan", "MEDIUM", "additional LLM ports open on a non-loopback host")
     if any(p.get("result") == "VULNERABLE" for p in findings.get("ssrf_probe", {}).get("probes", [])):
-        hits.append(("HIGH", "SSRF probe succeeded"))
+        hit("ssrf_probe", "HIGH", "SSRF probe succeeded")
     if findings.get("model_verify", {}).get("findings"):
-        hits.append(("HIGH", "chat template injection patterns found"))
+        hit("model_verify", "HIGH", "chat template injection patterns found")
     for r in findings.get("model_verify", {}).get("sha256_results") or []:
         if r.get("status") == "CHANGED":
-            hits.append(("CRITICAL", "model digest changed since baseline"))
+            hit("model_verify", "CRITICAL", "model digest changed since baseline")
             break
     advisories = _advisories(infra)
     affected = [a for a in advisories if a.get("status") == "AFFECTED"]
     if affected:
         worst = max((a.get("severity", "MEDIUM") for a in affected), key=lambda s: _RANK.get(s, _RANK["MEDIUM"]))
-        hits.append((worst, f"{len(affected)} advisories affect the detected Ollama version"))
+        hit("infra_scan", worst, f"{len(affected)} advisories affect the detected Ollama version")
     if len(advisories) > len(affected):
-        hits.append((
+        hit(
+            "infra_scan",
             "LOW",
             f"{len(advisories) - len(affected)} advisories with no recorded fixed version (applicability unverified)",
-        ))
+        )
+    # Floor: a module shown as "Issues Found" never leaves the report at INFO.
+    for name, data in findings.items():
+        if not _module_has_issues(data):
+            continue
+        level = "MEDIUM" if _has_status(data, {"ERROR"}) else "LOW"
+        if rated.get(name, -1) < _RANK[level]:
+            parts = [key for key, value in data.items() if _has_status(value, _ISSUE_STATUSES)]
+            hits.append((level, f"{name} reported issues" + (f" ({', '.join(parts)})" if parts else "")))
     if not hits:
         return "INFO", []
     hits.sort(key=lambda h: -_RANK[h[0]])
@@ -317,11 +337,12 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
     if not entries:
         lines += ["No OWASP-mapped findings were triggered or left unassessed.", ""]
     for entry in entries:
+        label = entry["id"] or "No OWASP mapping"
         if entry["state"] == "triggered":
-            lines.append(f"### {entry['id']} — {entry['name']}")
+            lines.append(f"### {label} — {entry['name']}")
             lines.append(f"> {entry['relevance']}")
         else:
-            lines.append(f"### {entry['id']} — {entry['name']} (not assessed)")
+            lines.append(f"### {label} — {entry['name']} (not assessed)")
             lines.append("> No usable data for this check, so it is neither confirmed nor ruled out.")
         lines.append("")
 
@@ -358,8 +379,8 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
         )
         owasp_rows += (
             f"<tr>"
-            f"<td><strong>{entry['id']}</strong></td>"
-            f"<td>{entry['name']}</td>"
+            f"<td><strong>{entry['id'] or '—'}</strong></td>"
+            f"<td>{entry['name']}{'' if entry['id'] else ' (no OWASP mapping)'}</td>"
             f"<td>{relevance}</td>"
             f"</tr>\n"
         )
@@ -578,15 +599,17 @@ def render(
     # Build compliance section if a profile is provided
     compliance_result: dict = {}
     na: list[dict] = []
+    unmapped: dict = {}
     if profile:
         flat_findings = _extract_compliance_findings(findings)
         compliance_result = run_compliance_export(flat_findings, profile=profile)
         na = not_assessed_findings(flat_findings, profile=profile)
+        unmapped = unmapped_findings(flat_findings, profile=profile)
 
     if fmt == "json":
         output_data = dict(findings)
         if compliance_result:
-            output_data["compliance"] = render_compliance_json(compliance_result, na)
+            output_data["compliance"] = render_compliance_json(compliance_result, na, unmapped)
         output_data["overall_severity"] = sev
         output_data["reasons"] = reasons
         output_data["coverage"] = cov["coverage"]
@@ -602,13 +625,13 @@ def render(
         out_path.write_text(html_content, encoding="utf-8")
         console.print(f"[green]HTML report saved to:[/green] {out_path.resolve()}")
         if compliance_result:
-            console.print(render_compliance_markdown(compliance_result, na))
+            console.print(render_compliance_markdown(compliance_result, na, unmapped))
     else:
         # Default: Markdown
         md = _render_markdown(findings, cov, meta)
         console.print(md)
         if compliance_result:
-            console.print(render_compliance_markdown(compliance_result, na))
+            console.print(render_compliance_markdown(compliance_result, na, unmapped))
 
     color = {"CRITICAL": "red", "HIGH": "orange1", "MEDIUM": "yellow", "LOW": "green", "INFO": "cyan"}.get(sev, "white")
     console.print(Panel.fit(

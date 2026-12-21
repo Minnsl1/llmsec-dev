@@ -8,7 +8,7 @@ Covers:
 - _check_tls: http:// host → status == "WARN"
 - _check_tls: https:// host → status == "ok"
 - _lookup_cve: network error → CveLookupError (never "no CVEs")
-- _lookup_cve: no version / unknown → empty list skipped
+- _lookup_cve: no version → empty list skipped; unparseable → CveLookupError
 - _lookup_cve: OSV returns vulns → parsed correctly
 - _lookup_cve: OSV returns empty → empty list
 """
@@ -90,7 +90,7 @@ def test_check_tls_ok():
 
 
 def test_lookup_cve_no_version():
-    """None or empty version → returns empty list without querying."""
+    """No version at all → returns empty list without querying."""
     with patch("ollama_scan.modules.infra_scan.requests.post") as mock_post:
         result = _lookup_cve(None)
     assert result == []
@@ -98,10 +98,10 @@ def test_lookup_cve_no_version():
 
 
 def test_lookup_cve_unknown_version():
-    """'unknown' version string → returns empty list without querying."""
+    """'unknown' version string → not assessed (never "no CVEs"), without querying."""
     with patch("ollama_scan.modules.infra_scan.requests.post") as mock_post:
-        result = _lookup_cve("unknown")
-    assert result == []
+        with pytest.raises(CveLookupError):
+            _lookup_cve("unknown")
     mock_post.assert_not_called()
 
 

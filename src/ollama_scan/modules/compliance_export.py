@@ -449,8 +449,21 @@ def not_assessed_findings(findings: dict, profile: str = "general") -> list[dict
     return out
 
 
+def unmapped_findings(findings: dict, profile: str = "general") -> dict[str, list[str]]:
+    """Triggered findings that a framework in the profile has no control for."""
+    out = {}
+    for framework in PROFILES.get(profile.lower(), []):
+        missing = [
+            key for key, status in findings.items()
+            if str(status).upper() in TRIGGER_STATUSES and key not in FRAMEWORK_MAPS.get(framework, {})
+        ]
+        if missing:
+            out[framework] = missing
+    return out
+
+
 def render_compliance_markdown(
-    result: dict, not_assessed: list[dict] | None = None,
+    result: dict, not_assessed: list[dict] | None = None, unmapped: dict[str, list[str]] | None = None,
 ) -> str:
     """
     Format compliance export result as a Markdown section with per-framework tables.
@@ -472,8 +485,13 @@ def render_compliance_markdown(
     for framework, hits in result.items():
         lines.append(f"### {framework}")
         lines.append("")
+        missing = (unmapped or {}).get(framework)
+        if missing:
+            lines += [f"No control mapping in {framework}: " + ", ".join(f"`{key}`" for key in missing), ""]
 
         if not hits:
+            if missing:
+                continue
             lines.append(
                 "_No triggered controls among the findings that were assessed._"
                 if not_assessed else "_No triggered controls for this profile._"
@@ -517,7 +535,7 @@ def render_compliance_markdown(
 
 
 def render_compliance_json(
-    result: dict, not_assessed: list[dict] | None = None,
+    result: dict, not_assessed: list[dict] | None = None, unmapped: dict[str, list[str]] | None = None,
 ) -> dict:
     """
     Return a structured dict for JSON output embedding.
@@ -535,4 +553,6 @@ def render_compliance_json(
     }
     if not_assessed:
         out["not_assessed"] = not_assessed
+    if unmapped:
+        out["unmapped"] = unmapped
     return out

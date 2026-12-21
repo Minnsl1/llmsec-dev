@@ -20,6 +20,12 @@ Brief #3: live-scan findings C1–C7 plus the brief #2 deferrals (B7, G1–G4).
 - **Found by G1:** anonymous requests followed redirects (so the v1.1.1 "302 redirect" message never appeared without a credential, and probes could leave the target); non-Ollama 404s read as "No models present"
 - Real `/api/pull` rejection captured as a fixture (`400 {"error":"invalid model name"}`)
 
+**Audit fixes (brief #4, before release)**
+- Unparseable versions (`unknown`, empty, `dev`, `0.0.0`) are `NOT_ASSESSED` and never sent to OSV; they had read as CLEAN or matched every advisory
+- A module showing "Issues Found" now sets at least LOW (error: MEDIUM) and is named in the severity drivers, so `--fail-on low` exits 1 on agent-audit and SSRF warnings
+- OWASP IDs: the first v1.2.0 commit's "verified control IDs" did **not** cover OWASP, and 4 of 5 were wrong. Now checked against the 2026 list: TLS → LLM02, templates → LLM04, agent → LLM03; auth and SSRF have no mapping
+- Triggered findings without a framework control are listed (HIPAA); README example no longer says "No known CVEs"
+
 **Compliance IDs (behaviour change)**
 - NIST auth/TLS/SSRF/agent/injection IDs did not match their text (GV.1.1, GV.6.2, MS.2.5, MS.2.6, MP.2.3) → `MS.2.7`; template injection → `MP.4.2`
 - EU AI Act template injection Art. 10 → Art. 15; SOC2 injection surface CC7.2 → CC7.1

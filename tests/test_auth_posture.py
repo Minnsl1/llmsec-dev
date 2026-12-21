@@ -136,7 +136,7 @@ def test_loopback_only_open_has_no_severity():
 
 def test_vulnerable_with_loopback_scope_is_not_critical():
     findings = {"infra_scan": {"auth": {"status": "VULNERABLE", "scope": "loopback_only"}}}
-    assert report._severity(findings) == "INFO"
+    assert report._severity(findings) == "LOW"  # shown as Issues Found, so never INFO
 
 
 def test_vulnerable_beyond_loopback_is_critical_with_reason():
@@ -160,12 +160,13 @@ def test_binding_exposure_is_a_real_severity_input():
     assert report._severity(findings) == "HIGH"
 
 
-def test_exposed_but_challenged_is_not_a_finding():
+def test_exposed_but_challenged_is_only_the_issue_floor():
     findings = {
         "infra_scan": {"auth": {"status": "ok", "challenge": True, "scope": "beyond_loopback"}},
         "config_harden": {"binding": {"status": "VULNERABLE", "scope": "beyond_loopback"}},
     }
-    assert report._severity(findings) == "INFO"
+    # no HIGH for a verified gate, but config_harden shows Issues Found, so LOW not INFO
+    assert report._severity_with_reasons(findings) == ("LOW", ["LOW: config_harden reported issues (binding)"])
 
 
 def test_binding_vulnerable_with_no_infra_result_is_critical():

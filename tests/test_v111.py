@@ -584,10 +584,11 @@ def test_owasp_html_conditional(tmp_path):
 def test_owasp_json_and_not_assessed_labelled(capsys):
     report.render(NO_DATA_FINDINGS, fmt="json", meta={})
     doc = json.loads(capsys.readouterr().out)
-    states = {e["id"]: e["state"] for e in doc["owasp"]}
+    states = {e["name"]: e["state"] for e in doc["owasp"]}
     # Checks with no usable data are labelled not assessed, never presented as detected issues.
-    assert states["LLM01"] == states["LLM07"] == states["LLM03"] == states["LLM08"] == "not_assessed"
-    assert states["LLM06"] == "triggered"  # plaintext HTTP beyond loopback really was observed
+    assert states["Unauthenticated API"] == states["SSRF via /api/pull"] == "not_assessed"
+    assert states["Supply Chain"] == states["Excessive Agency"] == "not_assessed"
+    assert states["Sensitive Information Disclosure"] == "triggered"  # plaintext HTTP beyond loopback really was observed
 
 
 def test_owasp_not_assessed_markdown_wording(capsys):

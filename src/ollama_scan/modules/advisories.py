@@ -6,6 +6,8 @@ name). No credential, host name or model name is ever included.
 """
 from __future__ import annotations
 
+import re
+
 import requests
 
 from ollama_scan.modules import target
@@ -25,6 +27,22 @@ SEVERITY_ORDER = ("MEDIUM", "HIGH", "CRITICAL")  # MEDIUM is the floor for an AF
 
 class CveLookupError(Exception):
     """OSV could not be consulted, so the CVE check was not assessed."""
+
+
+_VERSION_RE = re.compile(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)([-+][0-9A-Za-z.+-]+)?")
+
+
+def _require_version(version: str) -> None:
+    """
+    Refuse a version that cannot be compared with advisory ranges. Unreadable
+    parts would compare as 0 and match every range, and the text comes from the
+    target, so it is also never sent to OSV.
+    """
+    match = _VERSION_RE.fullmatch(version) if isinstance(version, str) else None
+    if not match:
+        raise CveLookupError(f"version string not parseable: {version!r}")
+    if all(int(part) == 0 for part in match.groups()[:3]):
+        raise CveLookupError(f"version {version!r} is a placeholder, not a release")
 
 
 def _version_key(version: str) -> tuple:
@@ -130,6 +148,7 @@ def lookup(version: str) -> list[dict]:
     :class:`CveLookupError` when OSV cannot be consulted, so that a failed
     lookup is never mistaken for "no advisories".
     """
+    _require_version(version)
     payload = {"version": version, "package": {"name": PACKAGE, "ecosystem": "Go"}}
     try:
         response = requests.post(OSV_API, json=payload, timeout=10)

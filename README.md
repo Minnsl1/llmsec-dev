@@ -100,7 +100,8 @@ on the far end of an SSH tunnel:
 **Module 6 — Report**
 Aggregates all findings, maps triggered or unassessed checks to OWASP LLM Top 10 2026
 (entries that did not apply are omitted) with severity scoring
-(CRITICAL / HIGH / MEDIUM / LOW / INFO) with the reasons behind it, reports scan
+(CRITICAL / HIGH / MEDIUM / LOW / INFO) with the reasons behind it (a module with
+any warning is at least LOW, with an error at least MEDIUM), reports scan
 `coverage` (`full` / `partial`), and optionally exports a compliance report.
 An idle Ollama with no models or no running models therefore reports
 coverage `partial` (and exits 3 under `--require-full-coverage`): there was
@@ -195,7 +196,7 @@ scanner switches to ASCII on its own. To keep the Unicode output, run
 |--------|---------|----------|
 | `AFFECTED` | The advisory has a fixed or last-affected version and yours is inside the range | From the advisory, at least MEDIUM |
 | `UNVERIFIED` | No fixed version is recorded, so the database cannot say whether your version is affected | LOW |
-| `NOT_ASSESSED` | No readable version, OSV unreachable, or `--offline` | none |
+| `NOT_ASSESSED` | No parseable `X.Y.Z` release version (including the `0.0.0` placeholder), OSV unreachable, or `--offline` | none |
 
 Advisories of either kind show as **⚠ Advisories**, never OK. Many Go
 vulnerability database entries for Ollama record no fixed version, so check the
@@ -257,7 +258,7 @@ Module 1 — Infrastructure
  Version      OK         0.30.5
  Auth Posture VULNERABLE No auth — /api/tags returned HTTP 200 (reachable beyond loopback)
  TLS          WARN       Plaintext HTTP to a non-loopback target
- CVEs         CLEAN      No known CVEs for 0.30.5
+ CVEs         UNVERIFIED 9 with applicability unverified (no fixed version recorded)
 
 Module 2 — Model Integrity
  3 models — templates CLEAN
@@ -305,7 +306,8 @@ Findings include `auth_posture`, `tls`, `ssrf`, `template_injection`, the agent
 checks, and `network_exposure` (reachable beyond loopback without verified access
 control; EU AI Act Art. 15, SOC2 CC6.6) and `known_vulnerabilities` (advisories
 that affect your version; unverified ones are listed as not assessed). HIPAA has
-no mapping for template injection, injection surface or known vulnerabilities.
+no mapping for template injection, injection surface or known vulnerabilities;
+triggered findings a framework does not map are listed as such.
 Control IDs were checked against published framework text for 1.2.0 (NIST AI
 RMF 1.0); which finding falls under which control is this tool's
 interpretation, not a compliance determination. A static bearer token at a proxy is
@@ -313,13 +315,17 @@ single-factor and does not satisfy an MFA expectation (HIPAA note).
 
 ## OWASP LLM Top 10 2026 Coverage
 
-| Finding | OWASP ID | Description |
+| Finding | OWASP ID | OWASP title |
 |---------|----------|-------------|
-| Unauthenticated API | LLM01 | Unauthorized access and prompt injection |
-| Plaintext HTTP | LLM06 | Sensitive information disclosure |
-| SSRF via /api/pull | LLM07 | System prompt leakage / server-side request forgery |
-| Chat template injection | LLM03 | Supply chain / training data poisoning |
-| Agent tool exposure | LLM08 | Excessive agency |
+| Unauthenticated API | — | No OWASP mapping |
+| Plaintext HTTP | LLM02 | Sensitive Information Disclosure |
+| SSRF via /api/pull | — | No OWASP mapping |
+| Chat template injection | LLM04 | Supply Chain |
+| Agent tool exposure | LLM03 | Excessive Agency |
+
+IDs and titles are from the
+[published 2026 list](https://github.com/GenAI-Security-Project/GenAI-LLM-Top10/blob/main/2026/README.md);
+which finding falls under which entry is this tool's interpretation.
 
 ## Development
 
