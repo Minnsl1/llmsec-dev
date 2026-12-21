@@ -7,7 +7,7 @@
 
 ## 2026-12-20 — v1.2.0
 
-**Status:** ✅ 377 tests passing on Windows (289 in v1.1.1); version bumped, not tagged or published, awaiting audit
+**Status:** ✅ live on PyPI (2026-12-21), tagged `v1.2.0` at `23c8336`, 407 tests passing on Windows (289 in v1.1.1), CI green
 
 Brief #3: live-scan findings C1–C7 plus the brief #2 deferrals (B7, G1–G4).
 
@@ -25,6 +25,11 @@ Brief #3: live-scan findings C1–C7 plus the brief #2 deferrals (B7, G1–G4).
 - A module showing "Issues Found" now sets at least LOW (error: MEDIUM) and is named in the severity drivers, so `--fail-on low` exits 1 on agent-audit and SSRF warnings
 - OWASP IDs: the first v1.2.0 commit's "verified control IDs" did **not** cover OWASP, and 4 of 5 were wrong. Now checked against the 2026 list: TLS → LLM02, templates → LLM04, agent → LLM03; auth and SSRF have no mapping
 - Triggered findings without a framework control are listed (HIPAA); README example no longer says "No known CVEs"
+- After the audit fixes, CI failed on one test (forced colour split `--version` in `--help`); `23c8336` fixes the test only
+
+**Open in 1.2.0 (from the audits, not fixed)**
+- HTML report does not escape target-supplied text (`Server` header, model names)
+- `requests` honors `~/.netrc` and proxy environment variables, for the anonymous probes and the OSV request too
 
 **Compliance IDs (behaviour change)**
 - NIST auth/TLS/SSRF/agent/injection IDs did not match their text (GV.1.1, GV.6.2, MS.2.5, MS.2.6, MP.2.3) → `MS.2.7`; template injection → `MP.4.2`
