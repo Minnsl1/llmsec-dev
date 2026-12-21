@@ -7,7 +7,7 @@
 
 ## 2026-12-21 — v1.2.1
 
-**Status:** version bumped, not tagged or published, awaiting audit
+**Status:** ✅ live on PyPI (2026-12-21), tagged `v1.2.1` at `a05280f`, 504 tests passing on Windows, CI green
 
 > **Security note:** v1.2.0 and earlier could send netrc credentials to `api.osv.dev` and to the scanned target on every request, not only the anonymous probes. A matching netrc entry also replaced a supplied `--bearer-token`. If your netrc has a `default` entry, treat that credential as disclosed to any host you scanned that you do not control, and rotate it. This is fixed in v1.2.1.
 
