@@ -7,7 +7,7 @@
 
 ## 2026-12-20 — v1.1.1
 
-**Status:** ✅ 289 tests passing (201 in v1.1.0 → 257 after the first v1.1.1 pass → 285 → 289); version bumped, not yet tagged/published
+**Status:** ✅ 289 tests passing (201 in v1.1.0 → 257 after the first v1.1.1 pass → 285 → 289); live (v1.1.0 never shipped)
 
 Fixes from the live v1.1.0 test: brief #2 (B1–B7, G1–G4) plus **addendum 2a (B8–B10, B6 extension)**. The first v1.1.1 commit (`b6d23eb`) was built without the addendum — it only found brief #2 — so B8, B9, B10 and the B6 extension were missing; Borus's audit caught it. This entry covers both passes.
 
@@ -37,7 +37,7 @@ Incident: Caddy bound all interfaces but matched only Host `127.0.0.1`, so any o
 
 ## 2026-12-20 — v1.1.0
 
-**Status:** ✅ 201 tests passing; version bumped, not yet published to PyPI/tagged
+**Status:** ✅ 201 tests passing; never shipped; superseded by v1.1.1
 
 ### What was done
 
