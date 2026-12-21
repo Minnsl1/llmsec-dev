@@ -9,11 +9,11 @@
 
 **Status:** version bumped, not tagged or published, awaiting audit
 
-> **Security note:** v1.2.0 and earlier could send netrc credentials to `api.osv.dev` and on the anonymous probe requests. Users with a netrc `default` entry may want to rotate that credential. This is fixed in v1.2.1.
+> **Security note:** v1.2.0 and earlier could send netrc credentials to `api.osv.dev` and to the scanned target on every request, not only the anonymous probes. A matching netrc entry also replaced a supplied `--bearer-token`. If your netrc has a `default` entry, treat that credential as disclosed to any host you scanned that you do not control, and rotate it. This is fixed in v1.2.1.
 
 **Audit fixes (brief #6)**
 - A `Location` header that cannot be parsed crashed the scan; the target is now unreachable, "malformed redirect" (exit 2)
-- A tool schema nested more than 100 levels is `NOT_ASSESSED` for that model (a high-risk tool found in it still warns)
+- A tool schema with objects nested more than 100 levels is `NOT_ASSESSED` for that model (a high-risk tool found in it still warns). Known gap, to be fixed in v1.2.2: arrays nested more than three levels, counting the `tools` array itself, are not caught, so a tool in such a list can be missed and read as clean
 - An `/api/show` reply with no `modelfile`, `template` or `system` text is `NOT_ASSESSED`; it had read as CLEAN with full coverage
 - An advisory with a non-object `package`, a non-ASCII version or a surrogate in its id is listed as `NOT_ASSESSED` instead of crashing the scan
 - An affected range with no events is `UNVERIFIED`; the advisory had been dropped
@@ -24,6 +24,7 @@ In 1.2.0 and earlier, `--output html` wrote target-supplied text (the `Server` h
 
 **Release notes: results and exit codes can change**
 - A scan that read CLEAN may now read `NOT_ASSESSED` when a model cannot be read with `/api/show`. Coverage becomes `partial`, so `--require-full-coverage` exits 3
+- Cloud and remote models whose `/api/show` reply omits `modelfile`, `template` and `system` (such as `gpt-oss:120b`) now read `NOT_ASSESSED` instead of CLEAN, so `--require-full-coverage` exits 3 for them. This is the correct result: nothing about them was inspected
 - `model_verify` shows Issues Found (not OK) for a template hit or changed digest
 - netrc is no longer applied, and a loopback target no longer goes through a proxy
 - `user:password@` in `--host` is now a supplied credential: not used by anonymous probes, and refused over cleartext to a non-loopback host without `--allow-insecure-token`
