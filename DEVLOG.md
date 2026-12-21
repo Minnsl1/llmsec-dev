@@ -7,7 +7,7 @@
 
 ## 2026-12-21 — v1.2.2
 
-**Status:** version bumped, not tagged or published, awaiting audit
+**Status:** ✅ live on PyPI (2026-12-21), tagged `v1.2.2` at `a9352fd`, 528 tests passing on Windows, CI green. GitHub Releases published for v1.2.0, v1.2.1 and v1.2.2 (latest)
 
 No new features. The PyPI project page was empty for every release so far (no description, links, license or classifiers); this release fixes the package metadata, the docs and one advisory gap.
 
