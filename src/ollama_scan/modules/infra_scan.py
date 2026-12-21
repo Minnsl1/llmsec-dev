@@ -16,7 +16,6 @@ from urllib.parse import urlparse
 
 import requests
 from rich.console import Console
-from rich.markup import escape
 from rich.table import Table
 from rich import print as rprint
 
@@ -48,7 +47,7 @@ def _unreachable(exc: Exception, host: str, **extra) -> dict:
 def _check_version(host: str, headers: dict | None = None) -> dict:
     """Detect Ollama version from /api/version endpoint."""
     try:
-        r = requests.get(f"{host}/api/version", timeout=5, **target.req_kwargs(headers))
+        r = requests.get(f"{host}/api/version", timeout=5, **target.req_kwargs(host, headers))
         if r.status_code == 200:
             data, why = target.parse_ollama(r, "version", str)
             if why:
@@ -72,7 +71,7 @@ def _check_version(host: str, headers: dict | None = None) -> dict:
 
 
 def _get_tags(host: str, headers: dict | None = None):
-    return requests.get(f"{host}/api/tags", timeout=5, **target.req_kwargs(headers))
+    return requests.get(f"{host}/api/tags", timeout=5, **target.req_kwargs(host, headers))
 
 
 def _check_auth(host: str, headers: dict | None = None, scope: str | None = None) -> dict:
@@ -290,7 +289,7 @@ LOOPBACK_NAMES = ("localhost", "127.0.0.1", "[::1]")
 
 def _anonymous_status(url: str) -> int | None:
     try:
-        return requests.get(url, timeout=3, allow_redirects=False).status_code
+        return requests.get(url, timeout=3, **target.req_kwargs(url, None)).status_code
     except requests.RequestException:
         return None
 
@@ -366,13 +365,13 @@ def run(host: str, verbose: bool = False, headers: dict | None = None, offline: 
     table.add_row(
         "Version",
         _status_color(version_result["status"]),
-        escape(version or "") or version_result.get("detail") or ("auth required" if version_result["status"] == "challenged" else "—"),
+        target.plain(version or version_result.get("detail") or ("auth required" if version_result["status"] == "challenged" else "—")),
     )
-    table.add_row("Scope", _status_color(scope_info["severity"]), f"{scope_info['scope']} — {scope_info['evidence']}")
-    table.add_row("Auth Posture", _status_color(auth_result["status"]), auth_result["detail"])
+    table.add_row("Scope", _status_color(scope_info["severity"]), target.plain(f"{scope_info['scope']} — {scope_info['evidence']}"))
+    table.add_row("Auth Posture", _status_color(auth_result["status"]), target.plain(auth_result["detail"]))
     table.add_row("TLS", _status_color(tls_result["status"]), tls_result["detail"])
     if consistency:
-        table.add_row("Hostnames", _status_color(consistency["status"]), escape(consistency["detail"]))
+        table.add_row("Hostnames", _status_color(consistency["status"]), target.plain(consistency["detail"]))
 
     if cve_results:
         affected = sum(1 for c in cve_results if c["status"] == advisories.AFFECTED)
@@ -383,11 +382,14 @@ def run(host: str, verbose: bool = False, headers: dict | None = None, offline: 
             counts.append(f"{unverified} with applicability unverified (no fixed version recorded)")
         table.add_row("CVEs", label, "; ".join(counts))
         for cve in cve_results[:CONSOLE_ADVISORY_ROWS]:
-            table.add_row("", cve["id"], f"{escape(cve['summary'][:80])}\n{cve['url']}")
+            aliases = f" ({', '.join(cve['aliases'])})" if cve.get("aliases") else ""
+            about = target.plain(f"{cve['summary'][:80]}{aliases}")
+            about.append("\n" + target.clean(cve["url"]))
+            table.add_row("", target.plain(cve["id"]), about)
         if len(cve_results) > CONSOLE_ADVISORY_ROWS:
             table.add_row("", "", f"and {len(cve_results) - CONSOLE_ADVISORY_ROWS} more (all listed in the report)")
     elif cve_skip_reason:
-        table.add_row("CVEs", "[yellow]NOT_ASSESSED[/yellow]", escape(cve_skip_reason))
+        table.add_row("CVEs", "[yellow]NOT_ASSESSED[/yellow]", target.plain(cve_skip_reason))
     else:
         table.add_row("CVEs", "[green]CLEAN[/green]", "No known CVEs")
 
@@ -398,7 +400,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None, offline: 
             table.add_row(
                 "Port Exposure",
                 f"[{color}]{status}[/{color}]",
-                pf["detail"],
+                target.plain(pf["detail"]),
             )
     else:
         if target_down:

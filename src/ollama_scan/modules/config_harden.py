@@ -115,14 +115,14 @@ def caddy_reverse_proxy(front: int, upstream: int, expose: bool = False) -> str:
         f"{intro}"
         f"# Ollama listens on 127.0.0.1:{upstream} only (OLLAMA_HOST=127.0.0.1:{upstream}); the token\n"
         "# belongs to this proxy because Ollama has no API-key auth. Static bearer tokens are\n"
-        "# single-factor shared secrets, not MFA. Set OLLAMA_PROXY_TOKEN in the environment.\n"
+        "# single-factor shared secrets, not MFA. Set PROXY_TOKEN in the environment.\n"
         "{\n"
         "\tadmin off\n"
         "}\n"
         f":{front} {{\n"
         f"{exposure}"
         "\t@authorized {\n"
-        '\t\theader Authorization "Bearer {env.OLLAMA_PROXY_TOKEN}"\n'
+        '\t\theader Authorization "Bearer {env.PROXY_TOKEN}"\n'
         "\t}\n"
         "\thandle @authorized {\n"
         f"{proxy}"
@@ -216,8 +216,8 @@ def windows_note(front: int, upstream: int) -> str:
     return (
         f"Windows: set OLLAMA_HOST=127.0.0.1:{upstream} for the Ollama service (user environment variable, "
         "then restart Ollama) and run Caddy (e.g. as a service via NSSM or `caddy run`) with the Caddyfile above, "
-        "keeping `bind 127.0.0.1 ::1`. Loopback binding is what protects the upstream; Windows Defender Firewall "
-        f"does not filter loopback traffic. If you deliberately expose port {front}, add an inbound Defender "
+        "keeping `bind 127.0.0.1 ::1`. Loopback binding is what protects the upstream. "
+        f"If you deliberately expose port {front}, add an inbound Defender "
         "Firewall rule limited to the client addresses that need it."
     )
 
@@ -309,10 +309,10 @@ def run(host: str, verbose: bool = False, headers: dict | None = None, infra: di
     binding = _check_binding(host)
 
     if binding["status"] == "VULNERABLE":
-        console.print(f"[bold red]⚠ {binding['detail']}[/bold red]\n")
+        console.print(target.plain(f"⚠ {binding['detail']}\n", "bold red"))
     else:
         style = "green" if binding["status"] == "ok" else "yellow"
-        console.print(f"[{style}]{binding['detail']}[/{style}]\n")
+        console.print(target.plain(f"{binding['detail']}\n", style))
 
     front, upstream = front_and_upstream_ports(host)
     plat = detect_platform(host)

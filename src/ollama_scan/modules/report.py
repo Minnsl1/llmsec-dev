@@ -14,9 +14,9 @@ import json
 from datetime import datetime
 from pathlib import Path
 from rich.console import Console
-from rich.markup import escape
 from rich.table import Table
 from rich.panel import Panel
+from ollama_scan.modules import target
 from ollama_scan.modules.compliance_export import (
     run_compliance_export,
     not_assessed_findings,
@@ -78,7 +78,12 @@ def _has_status(data, wanted: set[str]) -> bool:
 def _module_has_issues(data) -> bool:
     """True if the module reported anything in _ISSUE_STATUSES.  Clean results
     (OK, CLEAN, VERIFIED, SKIPPED, INFO, PASS, …) return False."""
-    return _has_status(data, _ISSUE_STATUSES)
+    if _has_status(data, _ISSUE_STATUSES):
+        return True
+    if not isinstance(data, dict):
+        return False
+    # model_verify reports through these rather than a status field
+    return bool(data.get("findings")) or any(r.get("status") == "CHANGED" for r in data.get("sha256_results") or [])
 
 
 _RANK = {"INFO": -1, "LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
@@ -208,6 +213,8 @@ def module_assessment(data, name: str | None = None) -> tuple[str, str]:
         if _module_not_assessed(data):
             return "partial", "some checks could not run (e.g. CVE lookup needs a readable version)"
         return "full", ""
+    if data.get("unreadable"):  # some models could not be read (all of them is NOT_ASSESSED above)
+        return "partial", data.get("reason") or "some models could not be read"
     if name == "ssrf_probe":
         probes = data.get("probes", [])
         if probes and not any(p.get("result") in ("ok", "VULNERABLE", "WARN") for p in probes):
@@ -292,6 +299,12 @@ def owasp_entries(findings: dict) -> list[dict]:
     return out
 
 
+def _md(value) -> str:
+    """One line that cannot open HTML, a link or a new table cell."""
+    text = target.clean(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return text.replace("|", "\\|").replace("](", "]\\(")
+
+
 def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None = None) -> str:
     """Generate Markdown report."""
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -300,9 +313,9 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
         "# 🔐 ollama-scan Security Report",
         f"**Generated:** {now}  ",
         f"**Overall Severity:** {sev}  ",
-        f"**Severity drivers:** {'; '.join(drivers) if drivers else 'no findings above INFO'}  ",
-        *([f"**Coverage:** {cov['coverage']}" + (f" — {'; '.join(cov['reasons'])}" if cov["reasons"] else "") + "  "] if cov else []),
-        *([f"**Credentials:** {meta['credentials']}  "] if meta and meta.get("credentials") else []),
+        f"**Severity drivers:** {_md('; '.join(drivers)) if drivers else 'no findings above INFO'}  ",
+        *([f"**Coverage:** {cov['coverage']}" + (f" — {_md('; '.join(cov['reasons']))}" if cov["reasons"] else "") + "  "] if cov else []),
+        *([f"**Credentials:** {_md(meta['credentials'])}  "] if meta and meta.get("credentials") else []),
         "",
         "---",
         "",
@@ -313,15 +326,15 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
     ]
 
     for module, data in findings.items():
-        lines.append(f"| {module} | {_module_label(data, module)} |")
+        lines.append(f"| {module} | {_md(_module_label(data, module))} |")
 
     found = _advisories(findings.get("infra_scan"))
     if found:
         lines += ["", "---", "", "## Known Vulnerability Advisories", ""]
         for a in found:
             aliases = f" ({', '.join(a['aliases'])})" if a.get("aliases") else ""
-            lines.append(f"- {a['id']}{aliases} — {a['status']}: {escape(a.get('summary', ''))}")
-            lines.append(f"  {a.get('url', '')}")
+            lines.append(f"- {_md(a['id'] + aliases)} — {_md(a['status'])}: {_md(a.get('summary', ''))}")
+            lines.append(f"  {_md(a.get('url', ''))}")
         if any(a["status"] != "AFFECTED" for a in found):
             lines += ["", "UNVERIFIED: the database records no fixed version, so whether this version is "
                           "affected is unknown. Check the upstream advisory."]
@@ -352,7 +365,11 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
 def _render_html(findings: dict, cov: dict | None = None) -> str:
     """Generate a self-contained HTML report."""
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    sev = _severity(findings)
+    sev, drivers = _severity_with_reasons(findings)
+
+    def esc(value) -> str:
+        return html.escape(str(value))
+
     sev_color = {
         "CRITICAL": "#e74c3c",
         "HIGH": "#e67e22",
@@ -368,7 +385,7 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
         icon = _module_label(data, module)
         color = "#e74c3c" if has_issues else ("#2ecc71" if module_assessment(data, module)[0] == "full" else "#f39c12")
         style = f'style="color:{color}"'
-        module_rows += f"<tr><td>{module}</td><td {style}>{icon}</td></tr>\n"
+        module_rows += f"<tr><td>{esc(module)}</td><td {style}>{esc(icon)}</td></tr>\n"
 
     # Build OWASP rows
     owasp_rows = ""
@@ -379,9 +396,9 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
         )
         owasp_rows += (
             f"<tr>"
-            f"<td><strong>{entry['id'] or '—'}</strong></td>"
-            f"<td>{entry['name']}{'' if entry['id'] else ' (no OWASP mapping)'}</td>"
-            f"<td>{relevance}</td>"
+            f"<td><strong>{esc(entry['id'] or '—')}</strong></td>"
+            f"<td>{esc(entry['name'])}{'' if entry['id'] else ' (no OWASP mapping)'}</td>"
+            f"<td>{esc(relevance)}</td>"
             f"</tr>\n"
         )
     if not owasp_rows:
@@ -399,9 +416,9 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
         }.get(status, "#95a5a6")
         sha256_rows += (
             f"<tr>"
-            f"<td>{r.get('model', '')}</td>"
-            f"<td style='font-family:monospace;font-size:0.85em'>{r.get('sha256', '')[:32]}…</td>"
-            f"<td style='color:{status_color};font-weight:bold'>{status}</td>"
+            f"<td>{esc(r.get('model', ''))}</td>"
+            f"<td style='font-family:monospace;font-size:0.85em'>{esc(str(r.get('sha256', ''))[:32])}…</td>"
+            f"<td style='color:{status_color};font-weight:bold'>{esc(status)}</td>"
             f"</tr>\n"
         )
 
@@ -417,7 +434,8 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
 
     advisory_rows = "".join(
         f"<tr><td><a href=\"{html.escape(a.get('url', ''))}\">{html.escape(a['id'])}</a></td>"
-        f"<td>{html.escape(a['status'])}</td><td>{html.escape(a.get('summary', ''))}</td></tr>\n"
+        f"<td>{esc(a['status'])}</td><td>{esc(', '.join(a.get('aliases') or []))}</td>"
+        f"<td>{esc(a.get('summary', ''))}</td></tr>\n"
         for a in _advisories(findings.get("infra_scan"))
     )
     advisory_section = ""
@@ -425,7 +443,7 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
         advisory_section = f"""
         <h2>Known Vulnerability Advisories</h2>
         <table>
-          <thead><tr><th>Advisory</th><th>Status</th><th>Summary</th></tr></thead>
+          <thead><tr><th>Advisory</th><th>Status</th><th>Aliases</th><th>Summary</th></tr></thead>
           <tbody>{advisory_rows}</tbody>
         </table>
         """
@@ -433,7 +451,7 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
     coverage_html = ""
     if cov:
         detail = "; ".join(cov["reasons"])
-        coverage_html = f"<p><strong>Coverage:</strong> {cov['coverage']}" + (f" — {detail}" if detail else "") + "</p>"
+        coverage_html = f"<p><strong>Coverage:</strong> {esc(cov['coverage'])}" + (f" — {esc(detail)}" if detail else "") + "</p>"
 
     document = f"""<!DOCTYPE html>
 <html lang="en">
@@ -459,6 +477,7 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
   <h1>🔐 ollama-scan Security Report</h1>
   <p><strong>Generated:</strong> {now}</p>
   <p><strong>Overall Severity:</strong> <span class="badge">{sev}</span></p>
+  <p><strong>Severity drivers:</strong> {esc('; '.join(drivers) if drivers else 'no findings above INFO')}</p>
   {coverage_html}
 
   <h2>Findings Summary</h2>
@@ -527,7 +546,7 @@ def _extract_compliance_findings(findings: dict) -> dict:
     if isinstance(mv_findings, list) and mv:
         if mv_findings:
             flat["template_injection"] = "WARN"
-        elif mv.get("status") == "NOT_ASSESSED" or not mv.get("models"):
+        elif mv.get("status") == "NOT_ASSESSED" or mv.get("unreadable") or not mv.get("models"):
             flat["template_injection"] = "NOT_ASSESSED"  # no model templates were inspected
         else:
             flat["template_injection"] = "PASS"
@@ -590,6 +609,7 @@ def render(
     For ``fmt == "json"`` stdout carries only the JSON document; decorations
     go to stderr so the output can be piped to a parser.
     """
+    findings = target.scrub(findings)
     sev, reasons = _severity_with_reasons(findings)
     meta = meta or {}
     cov = coverage(findings, meta.get("skipped"))
@@ -623,15 +643,15 @@ def render(
         html_content = _render_html(findings, cov)
         out_path = Path(report_file) if report_file else Path("ollama-scan-report.html")
         out_path.write_text(html_content, encoding="utf-8")
-        console.print(f"[green]HTML report saved to:[/green] {out_path.resolve()}")
+        console.print("[green]HTML report saved to:[/green]", target.plain(out_path.resolve()))
         if compliance_result:
-            console.print(render_compliance_markdown(compliance_result, na, unmapped))
+            console.print(render_compliance_markdown(compliance_result, na, unmapped), markup=False, emoji=False)
     else:
         # Default: Markdown
         md = _render_markdown(findings, cov, meta)
-        console.print(md)
+        console.print(md, markup=False, emoji=False)
         if compliance_result:
-            console.print(render_compliance_markdown(compliance_result, na, unmapped))
+            console.print(render_compliance_markdown(compliance_result, na, unmapped), markup=False, emoji=False)
 
     color = {"CRITICAL": "red", "HIGH": "orange1", "MEDIUM": "yellow", "LOW": "green", "INFO": "cyan"}.get(sev, "white")
     console.print(Panel.fit(

@@ -41,13 +41,18 @@ INJECTION_PATTERNS = [
 def _fetch_models(host: str, headers: dict | None = None) -> tuple[list[dict], dict | None]:
     """Fetch /api/tags. Returns (models, challenge_evidence); evidence is set on HTTP 401/403."""
     try:
-        r = requests.get(f"{host}/api/tags", timeout=5, **target.req_kwargs(headers))
+        r = requests.get(f"{host}/api/tags", timeout=5, **target.req_kwargs(host, headers))
         if r.status_code == 200:
             data, why = target.parse_ollama(r, "models", list)
             if why:
                 return [], {"challenge": "unexpected", "status_code": 200,
                             "detail": target.unexpected_detail(r, "/api/tags", why)}
-            return [m for m in data["models"] if isinstance(m, dict)], None
+            entries = data["models"]
+            if target.model_names(entries) is None or not all(
+                    isinstance(m.get("digest") or "", str) for m in entries):
+                return [], {"challenge": "unexpected", "status_code": 200,
+                            "detail": "/api/tags lists an entry that is not a named model"}
+            return entries, None
         if target.is_challenged(r):
             return [], target.challenge_evidence(r)
         return [], {"challenge": "unexpected", "status_code": r.status_code,
@@ -61,18 +66,11 @@ def _list_local_models(host: str, headers: dict | None = None) -> list[dict]:
     return _fetch_models(host, headers)[0]
 
 
-def _get_model_info(host: str, model_name: str, headers: dict | None = None) -> dict | None:
-    """Get model manifest/details from /api/show."""
-    try:
-        r = requests.post(
-            f"{host}/api/show", json={"model": model_name}, timeout=10, **target.req_kwargs(headers)
-        )
-        if r.status_code == 200:
-            data, why = target.safe_json(r)
-            return data if isinstance(data, dict) else None
-        return None
-    except Exception:
-        return None
+def _get_model_info(host: str, model_name: str, headers: dict | None = None) -> dict:
+    """Get model manifest/details from /api/show. Raises ``target.Unreadable``."""
+    return target.read_show(lambda: requests.post(
+        f"{host}/api/show", json={"model": model_name}, timeout=10, **target.req_kwargs(host, headers)
+    ))
 
 
 def _scan_chat_template(template: str) -> list[str]:
@@ -160,17 +158,17 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
 
     models, challenge = _fetch_models(host, headers)
     if challenge and challenge.get("challenge") == "unexpected":
-        console.print(f"[yellow]Not assessed — {challenge['detail']}.[/yellow]\n")
+        console.print(target.plain(f"Not assessed — {challenge['detail']}.\n", "yellow"))
         return {
             "status": target.NOT_ASSESSED,
             "reason": challenge["detail"],
             "models": [], "findings": [], "sha256_results": [],
         }
     if challenge:
-        console.print(
-            f"[yellow]Not assessed — {host_label(host)} requires credentials "
-            f"(HTTP {challenge['status_code']}); supply --bearer-token or --header.[/yellow]\n"
-        )
+        console.print(target.plain(
+            f"Not assessed — {host_label(host)} requires credentials "
+            f"(HTTP {challenge['status_code']}); supply --bearer-token or --header.\n", "yellow"
+        ))
         return {
             "status": target.NOT_ASSESSED,
             "reason": f"target challenged (HTTP {challenge['status_code']}) and no accepted credential",
@@ -187,6 +185,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
 
     injection_findings: list[dict] = []
     sha256_results: list[dict] = []
+    unreadable: dict[str, str] = {}
 
     # --- Template injection + SHA256 table ---
     integrity_table = Table(
@@ -201,8 +200,11 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
 
     for model in models:
         name = model.get("name", "unknown")
-        info = _get_model_info(host, name, headers)
-        template = info.get("template", "") if info else ""
+        try:
+            template = _get_model_info(host, name, headers).get("template") or ""
+        except target.Unreadable as e:
+            unreadable[name] = str(e)
+            template = ""
         hits = _scan_chat_template(template) if template else []
 
         if hits:
@@ -214,6 +216,8 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
 
         # Format display values
         inj_str = ", ".join(hits) if hits else "[green]clean[/green]"
+        if name in unreadable:
+            inj_str = "[yellow]NOT_ASSESSED[/yellow]"
         sha256_short = integrity["sha256"][:16] + "…" if len(integrity["sha256"]) > 16 else integrity["sha256"]
 
         status_val = integrity["status"]
@@ -226,7 +230,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         else:
             status_cell = "[yellow]NO_DIGEST[/yellow]"
 
-        integrity_table.add_row(name, inj_str, sha256_short, status_cell)
+        integrity_table.add_row(target.plain(name), inj_str, target.plain(sha256_short), status_cell)
 
     console.print(integrity_table)
 
@@ -236,7 +240,15 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     )
     console.print()
 
+    partial: dict = {}
+    if unreadable:
+        partial = {"unreadable": unreadable, "reason": target.unreadable_summary(unreadable, len(models))}
+        if len(unreadable) == len(models):
+            partial["status"] = target.NOT_ASSESSED
+        console.print(target.plain(f"Templates not assessed: {partial['reason']}\n", "yellow"))
+
     return {
+        **partial,
         "models": [m.get("name") for m in models],
         "findings": injection_findings,
         "sha256_results": sha256_results,

@@ -38,7 +38,7 @@ def _probe_pull_endpoint(host: str, payload: str, headers: dict | None = None) -
             f"{host}/api/pull",
             json={"name": payload, "stream": False},
             timeout=5,
-            **target.req_kwargs(headers),
+            **target.req_kwargs(host, headers),
         )
         if target.is_challenged(r):
             return {
@@ -92,7 +92,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         else:
             colored = f"[yellow]{status}[/yellow]"
 
-        table.add_row(payload, colored, result["detail"])
+        table.add_row(payload, colored, target.plain(result["detail"]))
 
     console.print(table)
 

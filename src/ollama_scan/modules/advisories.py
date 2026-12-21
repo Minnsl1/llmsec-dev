@@ -7,6 +7,7 @@ name). No credential, host name or model name is ever included.
 from __future__ import annotations
 
 import re
+from urllib.parse import quote
 
 import requests
 
@@ -29,7 +30,8 @@ class CveLookupError(Exception):
     """OSV could not be consulted, so the CVE check was not assessed."""
 
 
-_VERSION_RE = re.compile(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)([-+][0-9A-Za-z.+-]+)?")
+_VERSION_RE = re.compile(r"v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})([-+][0-9A-Za-z.+-]{1,64})?")
+MAX_PAGES = 10
 
 
 def _require_version(version: str) -> None:
@@ -40,7 +42,10 @@ def _require_version(version: str) -> None:
     """
     match = _VERSION_RE.fullmatch(version) if isinstance(version, str) else None
     if not match:
-        raise CveLookupError(f"version string not parseable: {version!r}")
+        shown = repr(version)
+        if len(shown) > 80:
+            shown = shown[:77] + "..."
+        raise CveLookupError(f"version string not parseable: {shown}")
     if all(int(part) == 0 for part in match.groups()[:3]):
         raise CveLookupError(f"version {version!r} is a placeholder, not a release")
 
@@ -142,16 +147,34 @@ def _severity(vuln: dict) -> str:
     return rating if rating in SEVERITY_ORDER else "MEDIUM"
 
 
-def lookup(version: str) -> list[dict]:
-    """
-    Advisories that apply, or may apply, to ``version``. Raises
-    :class:`CveLookupError` when OSV cannot be consulted, so that a failed
-    lookup is never mistaken for "no advisories".
-    """
-    _require_version(version)
-    payload = {"version": version, "package": {"name": PACKAGE, "ecosystem": "Go"}}
+def _is_list_of(value, kind: type) -> bool:
+    return value is None or (isinstance(value, list) and all(isinstance(item, kind) for item in value))
+
+
+def _require_shape(vuln: dict) -> None:
+    """Refuse an advisory we would misread; skipping it would shorten the list."""
+    ok = (
+        isinstance(vuln.get("id"), str)
+        and isinstance(vuln.get("summary") or "", str)
+        and isinstance(vuln.get("database_specific") or {}, dict)
+        and _is_list_of(vuln.get("aliases"), str)
+        and _is_list_of(vuln.get("severity"), dict)
+        and _is_list_of(vuln.get("affected"), dict)
+    )
+    for affected in (vuln.get("affected") or []) if ok else []:
+        ok = ok and isinstance(affected.get("package") or {}, dict) and _is_list_of(affected.get("ranges"), dict)
+        for rng in (affected.get("ranges") or []) if ok else []:
+            events = rng.get("events")
+            ok = ok and _is_list_of(events, dict) and all(
+                isinstance(value, str) and len(value) <= 128 for event in events or [] for value in event.values())
+    if not ok:
+        raise CveLookupError("OSV lookup failed: malformed advisory in the response")
+
+
+def _fetch_page(payload: dict) -> dict:
     try:
-        response = requests.post(OSV_API, json=payload, timeout=10)
+        # No netrc, and no redirects (following one would read netrc again). Environment proxies apply.
+        response = requests.post(OSV_API, json=payload, timeout=10, auth=target.NO_NETRC, allow_redirects=False)
     except requests.Timeout:
         raise CveLookupError("OSV lookup timed out") from None
     except requests.RequestException:
@@ -159,16 +182,41 @@ def lookup(version: str) -> list[dict]:
     if response.status_code != 200:
         raise CveLookupError(f"OSV lookup failed: HTTP {response.status_code}")
     data, why = target.safe_json(response)
-    if why or not isinstance(data, dict):
+    if (why or not isinstance(data, dict)
+            or (data and not {"vulns", "next_page_token"} & data.keys())
+            or not _is_list_of(data.get("vulns"), dict)
+            or not isinstance(data.get("next_page_token") or "", str)):
         raise CveLookupError("OSV lookup failed: unreadable response")
+    return data
+
+
+def lookup(version: str) -> list[dict]:
+    """
+    Advisories that apply, or may apply, to ``version``. Raises
+    :class:`CveLookupError` when OSV cannot be consulted or answers with
+    anything incomplete, so a failed lookup is never a short or empty list.
+    """
+    _require_version(version)
+    payload = {"version": version, "package": {"name": PACKAGE, "ecosystem": "Go"}}
+    vulns: list[dict] = []
+    for _ in range(MAX_PAGES):
+        data = _fetch_page(payload)
+        vulns += data.get("vulns") or []
+        token = data.get("next_page_token")
+        if not token:
+            break
+        payload = {**payload, "page_token": token}
+    else:
+        raise CveLookupError(f"OSV lookup failed: more than {MAX_PAGES} result pages")
 
     out: list[dict] = []
-    for vuln in data.get("vulns") or []:
+    for vuln in vulns:
+        _require_shape(vuln)
         result = classify(vuln, version)
         if not result:
             continue
         status, note = result
-        vid = vuln.get("id", "UNKNOWN")
+        vid = vuln["id"]
         out.append({
             "id": vid,
             "status": status,
@@ -176,7 +224,7 @@ def lookup(version: str) -> list[dict]:
             "severity": _severity(vuln),
             "summary": vuln.get("summary") or "No summary available",
             "aliases": vuln.get("aliases") or [],
-            "url": f"https://osv.dev/vulnerability/{vid}",
+            "url": f"https://osv.dev/vulnerability/{quote(vid, safe='-._')}",
         })
     out.sort(key=lambda a: a["status"] != AFFECTED)
     return out

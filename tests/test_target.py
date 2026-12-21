@@ -182,9 +182,10 @@ def test_cleartext_credential_allowed_with_override_loopback_or_https():
 
 
 def test_req_kwargs_always_disables_redirects():
-    assert target.req_kwargs(None) == {"allow_redirects": False}
-    assert target.req_kwargs({}) == {"allow_redirects": False}
-    kw = target.req_kwargs({"Authorization": "Bearer t"})
+    for headers in (None, {}):
+        kw = target.req_kwargs("https://ollama.lan", headers)
+        assert kw == {"allow_redirects": False, "auth": target.NO_NETRC}
+    kw = target.req_kwargs("https://ollama.lan", {"Authorization": "Bearer t"})
     assert kw["allow_redirects"] is False and kw["headers"]["Authorization"] == "Bearer t"
 
 

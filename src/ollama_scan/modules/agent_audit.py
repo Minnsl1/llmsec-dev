@@ -52,13 +52,17 @@ INGESTION_KEYWORDS = {
 def _fetch_running_models(host: str, headers: dict | None = None) -> tuple[list[str], dict | None]:
     """Fetch /api/ps. Returns (names, challenge_evidence); evidence is set on HTTP 401/403."""
     try:
-        r = requests.get(f"{host}/api/ps", timeout=5, **target.req_kwargs(headers))
+        r = requests.get(f"{host}/api/ps", timeout=5, **target.req_kwargs(host, headers))
         if r.status_code == 200:
             data, why = target.parse_ollama(r, "models", list)
             if why:
                 return [], {"challenge": "unexpected", "status_code": 200,
                             "detail": target.unexpected_detail(r, "/api/ps", why)}
-            return [m.get("name", "unknown") for m in data["models"] if isinstance(m, dict)], None
+            names = target.model_names(data["models"])
+            if names is None:
+                return [], {"challenge": "unexpected", "status_code": 200,
+                            "detail": "/api/ps lists an entry that is not a named model"}
+            return names, None
         if target.is_challenged(r):
             return [], target.challenge_evidence(r)
         return [], {"challenge": "unexpected", "status_code": r.status_code,
@@ -73,17 +77,35 @@ def _get_running_models(host: str, headers: dict | None = None) -> list[str]:
 
 
 def _get_model_info(host: str, model: str, headers: dict | None = None) -> dict:
-    """Fetch model details via POST /api/show."""
-    try:
-        r = requests.post(
-            f"{host}/api/show", json={"model": model}, timeout=5, **target.req_kwargs(headers)
-        )
-        if r.status_code == 200:
-            data, why = target.safe_json(r)
-            return data if isinstance(data, dict) else {}
-        return {}
-    except Exception:
-        return {}
+    """Fetch model details via POST /api/show. Raises ``target.Unreadable``."""
+    return target.read_show(lambda: requests.post(
+        f"{host}/api/show", json={"model": model}, timeout=5, **target.req_kwargs(host, headers)
+    ))
+
+
+def _read_models(host: str, models: list[str], headers: dict | None):
+    """``(readable {model: info}, per_model entries for the unreadable ones)``."""
+    infos: dict[str, dict] = {}
+    failed: dict[str, dict] = {}
+    for model in models:
+        try:
+            infos[model] = _get_model_info(host, model, headers)
+        except target.Unreadable as e:
+            failed[model] = {"status": target.NOT_ASSESSED, "detail": str(e)}
+    return infos, failed
+
+
+def _check_result(per_model: dict, failed: dict, total: int) -> dict:
+    """WARN if anything was found, else NOT_ASSESSED if any model was unreadable, else CLEAN."""
+    if any(entry["status"] == "WARN" for entry in per_model.values()):
+        status = "WARN"
+    else:
+        status = target.NOT_ASSESSED if failed else "CLEAN"
+    return {
+        "status": status,
+        "detail": f"{total - len(failed)} of {total} model(s) checked",
+        "per_model": {**per_model, **failed},
+    }
 
 
 def _extract_tool_names(text: str) -> list[str]:
@@ -152,10 +174,9 @@ def _audit_tool_schema(host: str, models: list[str], headers: dict | None = None
         }
 
     per_model: dict[str, dict] = {}
-    has_warn = False
+    infos, failed = _read_models(host, models, headers)
 
-    for model in models:
-        info = _get_model_info(host, model, headers)
+    for model, info in infos.items():
         # Combine modelfile + system + template fields for scanning
         text_to_scan = " ".join([
             info.get("modelfile", "") or "",
@@ -174,16 +195,10 @@ def _audit_tool_schema(host: str, models: list[str], headers: dict | None = None
                     "tools": tool_names,
                     "high_risk": risky,
                 }
-                has_warn = True
             else:
                 per_model[model] = {"status": "CLEAN", "tools": tool_names}
 
-    overall = "WARN" if has_warn else "CLEAN"
-    return {
-        "status": overall,
-        "detail": f"{len(models)} model(s) checked",
-        "per_model": per_model,
-    }
+    return _check_result(per_model, failed, len(models))
 
 
 def _audit_inter_agent_trust(host: str, models: list[str], headers: dict | None = None) -> dict:
@@ -199,10 +214,9 @@ def _audit_inter_agent_trust(host: str, models: list[str], headers: dict | None 
         }
 
     per_model: dict[str, dict] = {}
-    has_warn = False
+    infos, failed = _read_models(host, models, headers)
 
-    for model in models:
-        info = _get_model_info(host, model, headers)
+    for model, info in infos.items():
         text = " ".join([
             (info.get("system", "") or "").lower(),
             (info.get("template", "") or "").lower(),
@@ -217,19 +231,13 @@ def _audit_inter_agent_trust(host: str, models: list[str], headers: dict | None 
                 "delegation_keywords": found_delegation,
                 "detail": "Delegation patterns found without validation language",
             }
-            has_warn = True
         else:
             per_model[model] = {
                 "status": "CLEAN",
                 "detail": "No unvalidated delegation patterns detected",
             }
 
-    overall = "WARN" if has_warn else "CLEAN"
-    return {
-        "status": overall,
-        "detail": f"{len(models)} model(s) checked",
-        "per_model": per_model,
-    }
+    return _check_result(per_model, failed, len(models))
 
 
 def _audit_injection_surface(host: str, models: list[str], headers: dict | None = None) -> dict:
@@ -245,10 +253,9 @@ def _audit_injection_surface(host: str, models: list[str], headers: dict | None 
         }
 
     per_model: dict[str, dict] = {}
-    has_warn = False
+    infos, failed = _read_models(host, models, headers)
 
-    for model in models:
-        info = _get_model_info(host, model, headers)
+    for model, info in infos.items():
         text = " ".join([
             (info.get("system", "") or "").lower(),
             (info.get("template", "") or "").lower(),
@@ -262,19 +269,13 @@ def _audit_injection_surface(host: str, models: list[str], headers: dict | None 
                 "ingestion_keywords": found_ingestion,
                 "detail": "External content ingestion detected — injection surface exposed",
             }
-            has_warn = True
         else:
             per_model[model] = {
                 "status": "CLEAN",
                 "detail": "No external content ingestion patterns detected",
             }
 
-    overall = "WARN" if has_warn else "CLEAN"
-    return {
-        "status": overall,
-        "detail": f"{len(models)} model(s) checked",
-        "per_model": per_model,
-    }
+    return _check_result(per_model, failed, len(models))
 
 
 def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
@@ -284,7 +285,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     running, challenge = _fetch_running_models(host, headers)
     if challenge and challenge.get("challenge") == "unexpected":
         reason = challenge["detail"]
-        console.print(f"[yellow]Not assessed — {reason}.[/yellow]\n")
+        console.print(target.plain(f"Not assessed — {reason}.\n", "yellow"))
         na = {"status": target.NOT_ASSESSED, "detail": reason, "per_model": {}}
         return {
             "status": target.NOT_ASSESSED, "reason": reason, "running_models": [],
@@ -292,10 +293,10 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         }
     if challenge:
         reason = f"target challenged (HTTP {challenge['status_code']}) and no accepted credential"
-        console.print(
-            f"[yellow]Not assessed — {target.display_host(host)} requires credentials "
-            f"(HTTP {challenge['status_code']}); supply --bearer-token or --header.[/yellow]\n"
-        )
+        console.print(target.plain(
+            f"Not assessed — {target.display_host(host)} requires credentials "
+            f"(HTTP {challenge['status_code']}); supply --bearer-token or --header.\n", "yellow"
+        ))
         not_assessed = {"status": target.NOT_ASSESSED, "detail": reason, "per_model": {}}
         return {
             "status": target.NOT_ASSESSED,
@@ -317,12 +318,12 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     table.add_row(
         "Running Models",
         "[cyan]INFO[/cyan]",
-        ", ".join(running) if running else "None loaded",
+        target.plain(", ".join(running) if running else "None loaded"),
     )
 
     # Tool Permissions row
     tool_status = tool_audit["status"]
-    tool_color = {"WARN": "yellow", "CLEAN": "green", "SKIPPED": "dim"}.get(tool_status, "dim")
+    tool_color = {"WARN": "yellow", "CLEAN": "green", "SKIPPED": "dim", "NOT_ASSESSED": "yellow"}.get(tool_status, "dim")
     tool_detail = tool_audit.get("detail", "")
     if tool_status == "WARN":
         risky_all: list[str] = []
@@ -333,12 +334,12 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     table.add_row(
         "Tool Permissions",
         f"[{tool_color}]{tool_status}[/{tool_color}]",
-        tool_detail,
+        target.plain(tool_detail),
     )
 
     # Inter-agent Trust row
     ia_status = inter_agent["status"]
-    ia_color = {"WARN": "yellow", "CLEAN": "green", "SKIPPED": "dim"}.get(ia_status, "dim")
+    ia_color = {"WARN": "yellow", "CLEAN": "green", "SKIPPED": "dim", "NOT_ASSESSED": "yellow"}.get(ia_status, "dim")
     ia_detail = inter_agent.get("detail", "")
     if ia_status == "WARN":
         for _m, d in inter_agent.get("per_model", {}).items():
@@ -348,12 +349,12 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     table.add_row(
         "Inter-agent Trust",
         f"[{ia_color}]{ia_status}[/{ia_color}]",
-        ia_detail,
+        target.plain(ia_detail),
     )
 
     # Injection Surface row
     inj_status = injection["status"]
-    inj_color = {"WARN": "yellow", "CLEAN": "green", "SKIPPED": "dim"}.get(inj_status, "dim")
+    inj_color = {"WARN": "yellow", "CLEAN": "green", "SKIPPED": "dim", "NOT_ASSESSED": "yellow"}.get(inj_status, "dim")
     inj_detail = injection.get("detail", "")
     if inj_status == "WARN":
         for _m, d in injection.get("per_model", {}).items():
@@ -363,11 +364,25 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     table.add_row(
         "Injection Surface",
         f"[{inj_color}]{inj_status}[/{inj_color}]",
-        inj_detail,
+        target.plain(inj_detail),
     )
 
     console.print(table)
     console.print()
+
+    unreadable = {
+        model: entry["detail"]
+        for check in (tool_audit, inter_agent, injection)
+        for model, entry in check["per_model"].items()
+        if entry["status"] == target.NOT_ASSESSED
+    }
+    partial: dict = {}
+    if unreadable:
+        partial = {"unreadable": unreadable, "reason": target.unreadable_summary(unreadable, len(set(running)))}
+        if all(check["status"] == target.NOT_ASSESSED for check in (tool_audit, inter_agent, injection)) \
+                and len(unreadable) == len(set(running)):
+            partial["status"] = target.NOT_ASSESSED
+        console.print(target.plain(f"Not assessed: {partial['reason']}\n", "yellow"))
 
     if not running:
         return {
@@ -379,6 +394,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
             "injection_surface": injection,
         }
     return {
+        **partial,
         "running_models": running,
         "tool_audit": tool_audit,
         "inter_agent_trust": inter_agent,

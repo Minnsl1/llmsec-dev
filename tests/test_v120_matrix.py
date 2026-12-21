@@ -185,6 +185,7 @@ def test_bogus_token_is_rejected_and_nothing_is_assessed(serve):
     assert doc["infra_scan"]["auth"]["credential_rejected"] is True
     assert set(assessment(doc).values()) == {"none"} and doc["coverage"] == "partial"
     assert "wrong-token" not in result.output
+    assert doc["overall_severity"] == "INFO"
 
 
 def test_basic_auth_via_header(serve):
@@ -194,6 +195,7 @@ def test_basic_auth_via_header(serve):
     assert doc["infra_scan"]["auth"]["auth_enforced_verified"] is True
     assert doc["coverage"] == "full", doc["coverage_reasons"]
     assert BASIC not in result.output
+    assert doc["overall_severity"] == "INFO"
 
 
 def test_unmatched_host_incident(serve):
@@ -253,6 +255,7 @@ def test_ipv6_literal_target(serve):
     result, doc = scan(f"http://[::1]:{port}")
     assert result.exit_code == 0, result.output
     assert doc["infra_scan"]["auth"]["status"] == "INFO" and doc["coverage"] == "full"
+    assert doc["overall_severity"] == "INFO"
 
 
 def test_connection_refused():
@@ -295,3 +298,4 @@ def test_openai_compatible_server_is_not_ollama(serve, beyond):
     assert set(assessment(doc).values()) == {"none"}, doc["module_status"]
     assert doc["coverage"] == "partial"
     assert "VULNERABLE" not in json.dumps(doc["infra_scan"])
+    assert doc["overall_severity"] == ("MEDIUM" if beyond else "INFO")  # beyond: plaintext HTTP

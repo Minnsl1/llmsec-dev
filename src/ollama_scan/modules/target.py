@@ -9,13 +9,16 @@ never echoed — callers show :func:`credentials_label` instead.
 """
 from __future__ import annotations
 
+import base64
 import ipaddress
 import socket
 import ssl
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import requests
+from rich.text import Text
 
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
@@ -247,6 +250,17 @@ def build_headers(header_args: list[str] | None, bearer_token: str | None) -> di
     return headers
 
 
+def with_url_credentials(host: str, headers: dict[str, str]) -> dict[str, str]:
+    """``user:password@`` in the target URL, turned into a Basic header."""
+    parsed = _parse(host)
+    if parsed.username is None and parsed.password is None:
+        return headers
+    if any(k.lower() == "authorization" for k in headers):
+        raise CredentialError("Authorization was given both in the URL and as a header or token")
+    pair = f"{unquote(parsed.username or '')}:{unquote(parsed.password or '')}"
+    return {**headers, "Authorization": "Basic " + base64.b64encode(pair.encode("utf-8")).decode("ascii")}
+
+
 def require_secure_transport(host: str, headers: dict | None, allow_insecure: bool) -> None:
     """Refuse to send a credential in cleartext to a non-loopback target."""
     if not headers or allow_insecure:
@@ -259,14 +273,33 @@ def require_secure_transport(host: str, headers: dict | None, allow_insecure: bo
         )
 
 
-def req_kwargs(headers: dict | None) -> dict:
+class _NoNetrc(requests.auth.AuthBase):
+    """
+    Changes nothing. Passing any ``auth`` stops requests from reading netrc,
+    which would add an Authorization header or replace the supplied one.
+    """
+
+    def __call__(self, request):
+        return request
+
+
+NO_NETRC = _NoNetrc()
+
+
+def req_kwargs(host: str, headers: dict | None) -> dict:
     """
     requests kwargs for a target request. Redirects are never followed: they can
     lead off the target (a login provider, say) and would hide the challenge.
+    A loopback target never goes through a proxy; a remote one keeps the
+    environment's proxy and CA bundle settings.
     """
-    if not headers:
-        return {"allow_redirects": False}
-    return {"headers": headers, "allow_redirects": False}
+    kwargs: dict = {"allow_redirects": False, "auth": NO_NETRC}
+    hostname = hostname_of(host)
+    if is_loopback_host(hostname) or hostname in ("0.0.0.0", "::"):
+        kwargs["proxies"] = {"http": None, "https": None, "all": None}
+    if headers:
+        kwargs["headers"] = headers
+    return kwargs
 
 
 def credentials_label(headers: dict | None) -> str:
@@ -282,6 +315,83 @@ def is_challenged(response) -> bool:
 # ---------------------------------------------------------------------------
 
 NOT_APPLICABLE = "NOT_APPLICABLE"
+
+_BIDI = {chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A))}
+
+
+def clean(value) -> str:
+    """
+    One line of printable text, for anything the target or a third party sent:
+    control characters (ESC sequences included), lone surrogates and bidi
+    overrides are removed, and line breaks become spaces.
+    """
+    out = []
+    for ch in str(value):
+        if ch in "\r\n\t\u2028\u2029":
+            out.append(" ")
+        elif unicodedata.category(ch) not in ("Cc", "Cs") and ch not in _BIDI:
+            out.append(ch)
+    return "".join(out)
+
+
+def scrub(data):
+    """:func:`clean` applied to every string in a findings structure."""
+    if isinstance(data, str):
+        return clean(data)
+    if isinstance(data, dict):
+        return {scrub(k): scrub(v) for k, v in data.items()}
+    if isinstance(data, list):
+        return [scrub(v) for v in data]
+    return data
+
+
+def plain(value, style: str = "") -> Text:
+    """For console output: shown literally, never parsed as Rich markup."""
+    return Text(clean(value), style=style)
+
+
+_SHOW_KEYS = ("modelfile", "template", "system", "details", "capabilities", "model_info", "parameters", "license")
+
+
+class Unreadable(Exception):
+    """A model could not be read, so nothing about it was checked."""
+
+
+def read_show(send) -> dict:
+    """
+    Run ``send()`` (a POST to /api/show) and return the body, or raise
+    :class:`Unreadable`. A refusal, timeout or odd body is never an empty model.
+    """
+    try:
+        r = send()
+    except requests.Timeout:
+        raise Unreadable("/api/show timed out") from None
+    except requests.RequestException:
+        raise Unreadable("/api/show request failed") from None
+    if r.status_code != 200:
+        raise Unreadable(f"/api/show returned HTTP {r.status_code}")
+    data, why = safe_json(r)
+    if why:
+        raise Unreadable(f"/api/show: {why}")
+    if not isinstance(data, dict) or not any(key in data for key in _SHOW_KEYS):
+        raise Unreadable("/api/show: not an Ollama model description")
+    for key in ("modelfile", "template", "system"):
+        if data.get(key) is not None and not isinstance(data[key], str):
+            raise Unreadable(f"/api/show: '{key}' is not text")
+    return data
+
+
+def unreadable_summary(unreadable: dict[str, str], total: int) -> str:
+    seen = "; ".join(f"{name}: {why}" for name, why in list(unreadable.items())[:3])
+    more = f"; and {len(unreadable) - 3} more" if len(unreadable) > 3 else ""
+    return f"could not read {len(unreadable)} of {total} model(s) ({seen}{more})"
+
+
+def model_names(entries: list) -> list[str] | None:
+    """Names from a model list, or None if any entry is not a named model."""
+    if all(isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] for m in entries):
+        return [m["name"] for m in entries]
+    return None
 
 
 def safe_json(response):

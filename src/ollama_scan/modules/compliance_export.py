@@ -220,7 +220,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             "control_id": "§164.312(e)(1)",
             "description": (
                 "Transmission Security — "
-                "ePHI transmitted in cleartext violates the HIPAA transmission security standard."
+                "ePHI transmitted in cleartext is relevant to the HIPAA transmission security standard."
             ),
             "remediation": (
                 "Enforce TLS 1.2+ for all data in transit; "
@@ -278,7 +278,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             "control_id": "CC6.1",
             "description": (
                 "Logical and Physical Access Controls — "
-                "unauthenticated access to AI endpoints violates CC6.1 access control criteria."
+                "unauthenticated access to AI endpoints is relevant to CC6.1 access control criteria."
             ),
             "remediation": (
                 "Implement role-based access control and enforce least-privilege "
@@ -289,7 +289,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             "control_id": "CC6.7",
             "description": (
                 "Transmission and Disposal — "
-                "data in transit without encryption fails CC6.7 transmission security criteria."
+                "data in transit without encryption is relevant to CC6.7 transmission security criteria."
             ),
             "remediation": (
                 "Enable TLS on all API endpoints; configure HSTS; "
@@ -322,7 +322,7 @@ FRAMEWORK_MAPS: dict[str, dict[str, dict[str, str]]] = {
             "control_id": "CC6.3",
             "description": (
                 "Role-Based Access — "
-                "over-permissioned tool schemas violate role-based access control principles."
+                "over-permissioned tool schemas are relevant to role-based access control principles."
             ),
             "remediation": (
                 "Define tool access roles; ensure schemas match assigned role scope; "
@@ -479,6 +479,8 @@ def render_compliance_markdown(
 
     lines = [
         "## Compliance Framework Mapping",
+        "",
+        "Relevance only, not a compliance determination. EU AI Act Art. 14 and 15 apply to high-risk AI systems.",
         "",
     ]
 

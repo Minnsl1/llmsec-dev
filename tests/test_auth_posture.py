@@ -336,7 +336,7 @@ def test_credentials_sent_to_target_requests_in_every_module():
         model_verify._fetch_models("http://h:1", BEARER)
     assert g.call_args.kwargs["headers"] == BEARER
 
-    with patch("ollama_scan.modules.model_verify.requests.post", return_value=_resp(200)) as p:
+    with patch("ollama_scan.modules.model_verify.requests.post", return_value=_resp(200, json_body={"template": ""})) as p:
         model_verify._get_model_info("http://h:1", "m", BEARER)
     assert p.call_args.kwargs["headers"] == BEARER
 
@@ -344,7 +344,7 @@ def test_credentials_sent_to_target_requests_in_every_module():
         agent_audit._fetch_running_models("http://h:1", BEARER)
     assert g.call_args.kwargs["headers"] == BEARER
 
-    with patch("ollama_scan.modules.agent_audit.requests.post", return_value=_resp(200)) as p:
+    with patch("ollama_scan.modules.agent_audit.requests.post", return_value=_resp(200, json_body={"template": ""})) as p:
         agent_audit._get_model_info("http://h:1", "m", BEARER)
     assert p.call_args.kwargs["headers"] == BEARER
 

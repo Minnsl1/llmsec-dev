@@ -182,6 +182,18 @@ Nothing else is sent to third parties: no model names, host names, credentials
 or results. Redirects from the target are not followed. With `--offline` the CVE
 check reports **Not assessed** ("offline mode").
 
+**netrc and proxies**
+
+- `~/.netrc` (and `$NETRC`) is never applied to any request. Credentials come only
+  from `--bearer-token`, `--header` or `user:password@` in `--host`. The URL form is
+  sent as Basic auth and, like the others, is refused over cleartext `http://` to a
+  non-loopback host unless `--allow-insecure-token`.
+- A loopback target (`localhost`, `127.0.0.0/8`, `::1`) is always contacted
+  directly, whatever `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` say.
+- Remote targets and `api.osv.dev` use the proxy environment variables. A proxy
+  sees cleartext `http://` requests, credential included.
+- `REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE` still apply to target requests.
+
 ### Windows: garbled box characters when piping
 
 Windows PowerShell 5.1 decodes piped output with the console code page. When
@@ -196,7 +208,7 @@ scanner switches to ASCII on its own. To keep the Unicode output, run
 |--------|---------|----------|
 | `AFFECTED` | The advisory has a fixed or last-affected version and yours is inside the range | From the advisory, at least MEDIUM |
 | `UNVERIFIED` | No fixed version is recorded, so the database cannot say whether your version is affected | LOW |
-| `NOT_ASSESSED` | No parseable `X.Y.Z` release version (including the `0.0.0` placeholder), OSV unreachable, or `--offline` | none |
+| `NOT_ASSESSED` | No parseable `X.Y.Z` release version (including the `0.0.0` placeholder), OSV unreachable or answering with an incomplete or malformed result, or `--offline` | none |
 
 Advisories of either kind show as **⚠ Advisories**, never OK. Many Go
 vulnerability database entries for Ollama record no fixed version, so check the
@@ -214,6 +226,10 @@ linked advisory upstream before acting on an `UNVERIFIED` one.
 
 With a credential the proxy accepts, a protected target is assessed like an open
 one.
+
+A model that `/api/show` will not describe (refused, timed out, error or unreadable
+answer) is **Not assessed**, never clean. If only some models fail, the module is
+partially assessed and findings from the others are still reported.
 
 **Auth posture by scope**
 
@@ -250,6 +266,8 @@ an upper bound on the bind address, not proof of external reachability (a firewa
 **Exit codes:** `0` ok · `1` findings at/above `--fail-on` · `2` target unreachable · `3` partial coverage (only with `--require-full-coverage`).
 
 ## Example Output
+
+Abridged and illustrative, not literal output.
 
 ```
 Target: http://192.168.1.100:11434

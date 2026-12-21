@@ -89,7 +89,7 @@ def _unreachable_message(host: str, infra: dict | None = None, kind: str | None 
 def _probe_reachable(host: str, headers: dict | None) -> str | None:
     """Light reachability probe for runs that skip the infra module. Returns a failure kind or None."""
     try:
-        requests.get(f"{host}/api/version", timeout=3, **target.req_kwargs(headers))
+        requests.get(f"{host}/api/version", timeout=3, **target.req_kwargs(host, headers))
         return None
     except (requests.ConnectionError, requests.Timeout) as e:
         return target.classify_failure(e)
@@ -106,7 +106,7 @@ def _resolve_headers(host, header, bearer_token, bearer_token_env, allow_insecur
             raise typer.BadParameter(
                 f"environment variable {bearer_token_env} is not set or empty", param_hint="--bearer-token-env")
     try:
-        headers = target.build_headers(header, token)
+        headers = target.with_url_credentials(host, target.build_headers(header, token))
         target.require_secure_transport(host, headers, allow_insecure_token)
     except target.CredentialError as e:
         raise typer.BadParameter(str(e))
@@ -162,18 +162,18 @@ def scan(
     # In JSON mode stdout must carry only the document: module/banner output goes to stderr.
     with contextlib.redirect_stdout(sys.stderr) if output == "json" else contextlib.nullcontext():
         _banner()
-        console.print(f"[bold]Target:[/bold] {target.display_host(host)}")
+        console.print("[bold]Target:[/bold]", target.plain(target.display_host(host)))
         console.print(f"[bold]Credentials:[/bold] {target.credentials_label(headers)}\n")
 
         if "infra" not in skip:
             results["infra_scan"] = infra_scan.run(host, headers=headers, offline=offline)
             if _target_unreachable(results["infra_scan"]):
-                console.print(f"[bold red]✗ {_unreachable_message(host, results['infra_scan'])}[/bold red]")
+                console.print(target.plain(f"✗ {_unreachable_message(host, results['infra_scan'])}", "bold red"))
                 raise typer.Exit(EXIT_UNREACHABLE)
         else:
             kind = _probe_reachable(host, headers)
             if kind:
-                console.print(f"[bold red]✗ {_unreachable_message(host, kind=kind)}[/bold red]")
+                console.print(target.plain(f"✗ {_unreachable_message(host, kind=kind)}", "bold red"))
                 raise typer.Exit(EXIT_UNREACHABLE)
 
         if "model" not in skip:
@@ -210,12 +210,12 @@ def _run_single(name, module, host, fail_on, header, bearer_token, bearer_token_
     if name == "infra_scan":
         result = module.run(host, verbose=True, headers=headers, **module_options)
         if _target_unreachable(result):
-            console.print(f"[bold red]✗ {_unreachable_message(host, result)}[/bold red]")
+            console.print(target.plain(f"✗ {_unreachable_message(host, result)}", "bold red"))
             raise typer.Exit(EXIT_UNREACHABLE)
     else:
         kind = _probe_reachable(host, headers)
         if kind:
-            console.print(f"[bold red]✗ {_unreachable_message(host, kind=kind)}[/bold red]")
+            console.print(target.plain(f"✗ {_unreachable_message(host, kind=kind)}", "bold red"))
             raise typer.Exit(EXIT_UNREACHABLE)
         result = module.run(host, verbose=True, headers=headers)
     severity = report._severity({name: result})

@@ -421,7 +421,7 @@ def test_caddy_exposed_variant_has_tls_and_no_bind():
 
 
 def test_caddy_token_comes_from_env_not_inline():
-    assert "{env.OLLAMA_PROXY_TOKEN}" in config_harden.caddy_reverse_proxy(1, 2)
+    assert "{env.PROXY_TOKEN}" in config_harden.caddy_reverse_proxy(1, 2)
 
 
 def _caddy_binary():
@@ -441,13 +441,13 @@ def test_caddy_template_passes_caddy_validate(tmp_path, expose):
     cf = tmp_path / "Caddyfile"
     cf.write_text(config_harden.caddy_reverse_proxy(11434, 11435, expose), encoding="utf-8")
     res = subprocess.run([_caddy_binary(), "validate", "--config", str(cf), "--adapter", "caddyfile"],
-                         capture_output=True, text=True, env={**__import__("os").environ, "OLLAMA_PROXY_TOKEN": "x"})
+                         capture_output=True, text=True, env={**__import__("os").environ, "PROXY_TOKEN": "x"})
     assert res.returncode == 0, res.stderr
 
 
 def test_windows_note_does_not_claim_firewall_filters_loopback():
     note = config_harden.windows_note(11434, 11435)
-    assert "netsh" not in note and "does not filter loopback" in note and "bind 127.0.0.1 ::1" in note
+    assert "netsh" not in note and "does not filter loopback" not in note and "bind 127.0.0.1 ::1" in note
 
 
 # ---------------------------------------------------------------------------

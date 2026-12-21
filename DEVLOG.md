@@ -5,6 +5,34 @@
 
 ---
 
+## 2026-12-21 — v1.2.1
+
+**Status:** version bumped, not tagged or published, awaiting audit
+
+**Security fix — upgrade from 1.2.0 and earlier**
+In 1.2.0 and earlier, `--output html` wrote target-supplied text (the `Server` header, model names) into the report unescaped, so a hostile target could run script when the report was opened. Treat HTML reports of untrusted hosts made with those versions as unsafe to open.
+
+**Release notes: results and exit codes can change**
+- A scan that read CLEAN may now read `NOT_ASSESSED` when a model cannot be read with `/api/show`. Coverage becomes `partial`, so `--require-full-coverage` exits 3
+- `model_verify` shows Issues Found (not OK) for a template hit or changed digest
+- netrc is no longer applied, and a loopback target no longer goes through a proxy
+- `user:password@` in `--host` is now a supplied credential: not used by anonymous probes, and refused over cleartext to a non-loopback host without `--allow-insecure-token`
+- The generated Caddy snippet reads `PROXY_TOKEN` (was `OLLAMA_PROXY_TOKEN`); rename the variable if you regenerate the file
+
+**Also fixed**
+- A target string such as `[/x]` crashed the scan; terminal escape sequences are stripped; Markdown output neutralises HTML, pipes, newlines and links
+- A very long version string crashed the CVE check; OSV pagination is followed (10 pages), and a malformed or truncated answer is `NOT_ASSESSED`
+- Compliance text says "relevant to", not "violates" / "fails"; HTML shows severity drivers and advisory aliases; unverified Windows Firewall claim removed
+
+**Known gaps (found while fixing, not addressed)**
+- SSRF probe: if some payloads get an unusable answer and others are rejected, the module still counts as fully assessed (compliance already says not assessed)
+- A corrupt model baseline file is treated as empty, so every model reads as NEW
+- A model with no digest is `NO_DIGEST` and the module can still read OK
+- A port that times out in the port check counts as closed
+- If the bogus-token control request fails, `auth_enforced_verified` stays true (`negative_control: skipped`)
+
+---
+
 ## 2026-12-20 — v1.2.0
 
 **Status:** ✅ live on PyPI (2026-12-21), tagged `v1.2.0` at `23c8336`, 407 tests passing on Windows (289 in v1.1.1), CI green
