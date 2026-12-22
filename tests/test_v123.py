@@ -427,3 +427,85 @@ def test_loose_pass_adds_no_time_to_the_hostile_shapes():
     for shape in ("name-no-parameters", "objects-with-name", "unterminated-strings", "open-braces"):
         small, large = _best_time(SHAPES[shape](60_000)), _best_time(SHAPES[shape](240_000))
         assert large < 9 * max(small, 0.01), (shape, small, large)
+
+
+# ---------------------------------------------------------------------------
+# Brief #11. check_host: trailing dot, IDN guidance, empty and over-long labels
+# ---------------------------------------------------------------------------
+
+ALL_COMMANDS = ["scan", "infra", "model", "harden", "ssrf", "agent"]
+
+
+def invoke(command, host):
+    offline = ["--offline"] if command in ("scan", "infra") else []  # never call OSV from a host-syntax test
+    return runner.invoke(app, [command, "--host", host, *offline])
+
+
+@pytest.mark.parametrize("command", ALL_COMMANDS)
+def test_trailing_dot_fqdn_is_accepted_and_scanned(raw_server, command):
+    port = raw_server(_ollama).rsplit(":", 1)[1]
+    result = invoke(command, f"http://127.0.0.1.:{port}")
+    _no_traceback(result)
+    assert result.exit_code in (0, 1), plain(result)
+
+
+def test_localhost_with_a_trailing_dot_is_accepted_and_scanned(raw_server):
+    port = raw_server(_ollama).rsplit(":", 1)[1]
+    result = invoke("infra", f"http://localhost.:{port}")  # one command only: resolving "localhost" is slow on Windows
+    _no_traceback(result)
+    assert result.exit_code in (0, 1), plain(result)
+    assert "0.30.5" in plain(result)
+
+
+def test_trailing_dot_fqdn_is_scanned_not_just_let_through(raw_server):
+    port = raw_server(_ollama).rsplit(":", 1)[1]
+    result = scan(f"http://127.0.0.1.:{port}", "--output", "json")
+    assert json.loads(result.stdout)["infra_scan"]["version"]["version"] == "0.30.5"
+
+
+@pytest.mark.parametrize("host, expected", [
+    ("http://localhost.:11434", "http://localhost:11434"),
+    ("localhost.", "http://localhost"),
+    ("https://user:pw@ollama.example.:443/", "https://user:pw@ollama.example:443"),
+    ("http://127.0.0.1.:11434", "http://127.0.0.1:11434"),
+])
+def test_exactly_one_trailing_dot_is_removed(host, expected):
+    assert target.check_host(host) == expected
+
+
+@pytest.mark.parametrize("command", ALL_COMMANDS)
+def test_two_trailing_dots_are_rejected(command):
+    result = invoke(command, "http://localhost..:11434")
+    _no_traceback(result)
+    assert result.exit_code == 2 and "empty label" in plain(result)
+
+
+@pytest.mark.parametrize("command", ALL_COMMANDS)
+@pytest.mark.parametrize("host", ["http://m\u00fcnchen.de:11434", "http://\u4f8b\u3048.jp"])
+def test_non_ascii_host_gets_punycode_guidance(command, host):
+    result = invoke(command, host)
+    _no_traceback(result)
+    message = plain(result)
+    assert result.exit_code == 2 and "non-ASCII" in message and "Punycode" in message
+    assert "too long or has characters" not in message
+
+
+@pytest.mark.parametrize("command", ALL_COMMANDS)
+@pytest.mark.parametrize("host, words", [
+    ("http://a..b:11434", ["empty label"]),
+    ("http://.a.b:11434", ["empty label"]),
+    ("http://1..2:11434", ["empty label"]),
+    ("http://" + "a" * 64 + ".example.com:11434", ["63"]),
+    ("http://ok." + "b" * 70 + ":11434", ["63"]),
+])
+def test_empty_and_over_long_labels_are_a_usage_error(command, host, words):
+    result = invoke(command, host)
+    _no_traceback(result)
+    message = plain(result)
+    assert result.exit_code == 2, result.output
+    assert all(word in message for word in words), message
+    assert "--host" in message
+
+
+def test_a_63_character_label_is_still_accepted():
+    assert target.check_host("http://" + "a" * 63 + ".example.com:11434").startswith("http://aaaa")

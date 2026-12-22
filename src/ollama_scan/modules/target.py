@@ -79,8 +79,24 @@ def check_host(host: str) -> str:
             ipaddress.ip_address(hostname.split("%", 1)[0])
         except ValueError:
             raise HostError("it has an invalid IPv6 address") from None
-    elif len(hostname) > 253 or not _HOST_RE.fullmatch(hostname):
-        raise HostError("the host name is too long or has characters a host name cannot have")
+    else:
+        name = hostname[:-1] if hostname.endswith(".") else hostname  # one trailing dot (an absolute name) is fine
+        if not name.isascii():
+            raise HostError(
+                "non-ASCII host names are not supported; use the IP address or a Punycode host name "
+                "(for example xn--mnchen-3ya.de)")
+        labels = name.split(".")
+        if "" in labels:
+            raise HostError("the host name contains an empty label (two dots in a row, or a leading dot)")
+        if any(len(label) > 63 for label in labels):
+            raise HostError("a host name label exceeds 63 characters")
+        if len(name) > 253 or not _HOST_RE.fullmatch(name):
+            raise HostError("the host name is too long or has characters a host name cannot have")
+        if name != hostname:  # keep userinfo, port and path; drop only the dot, so the name matches loopback checks
+            netloc = parsed.netloc
+            at = netloc.rfind("@") + 1
+            host_part = re.sub(r"\.(?=(?::[0-9]+)?$)", "", netloc[at:], count=1)
+            host = parsed._replace(netloc=netloc[:at] + host_part).geturl()
     return host.rstrip("/")
 
 
