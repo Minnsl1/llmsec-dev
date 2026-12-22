@@ -326,3 +326,60 @@ def test_model_verify_docs_describe_what_the_code_does():
     doc = model_verify.__doc__
     assert "Provenance" not in doc and "SHA256 verification against Ollama manifest" not in doc
     assert "baseline" in doc and "digest" in doc
+
+
+# ---------------------------------------------------------------------------
+# Brief #10. A string that never closes must not make the scan quadratic
+# ---------------------------------------------------------------------------
+
+# Both end in a lone backslash. The brief's unit alternates quote and escaped quote.
+HOSTILE_STRINGS = {
+    "brief-unit": ('"a\\"', 50_000),
+    "escaped-run": ('"a\\"a\\"a\\', 100_000),
+}
+
+
+def _repeat(unit, size):
+    """``unit`` repeated, ending in an odd run of backslashes: a lone one, so the last string never closes."""
+    text = unit * (size // len(unit))
+    trailing = len(text) - len(text.rstrip("\\"))
+    return text + ("\\" if trailing % 2 == 0 else "")
+
+
+@pytest.mark.parametrize("case", list(HOSTILE_STRINGS))
+def test_timing_unterminated_escaped_string_does_not_stall_the_tool_list_scan(case):
+    unit, size = HOSTILE_STRINGS[case]
+    text = '{"tools":[' + _repeat(unit, size)  # no closing: the lone backslash is the last character
+    assert len(text) < agent_audit.MAX_SCAN_CHARS
+    problems: list[str] = []
+    start = time.perf_counter()
+    _extract_tool_names(text, problems)
+    assert time.perf_counter() - start < 5, "tokenizer is not linear on an unterminated string"
+    assert agent_audit.UNPARSEABLE in problems
+
+
+@pytest.mark.parametrize("case", list(HOSTILE_STRINGS))
+def test_timing_unterminated_escaped_string_over_the_cap_is_not_assessed_quickly(case):
+    unit, _ = HOSTILE_STRINGS[case]
+    text = '{"tools":[' + _repeat(unit, agent_audit.MAX_SCAN_CHARS + 50_000)
+    problems: list[str] = []
+    start = time.perf_counter()
+    _extract_tool_names(text, problems)
+    assert time.perf_counter() - start < 10
+    assert agent_audit.TOO_LARGE in problems
+
+
+def test_timing_hostile_template_does_not_stall_a_scan(raw_server):
+    text = _repeat(*HOSTILE_STRINGS["escaped-run"])
+    host = raw_server(lambda p: _ollama(p, show={"template": text, "system": ""}))
+    start = time.perf_counter()
+    result = scan(host, "--output", "json")
+    elapsed = time.perf_counter() - start
+    _no_traceback(result)
+    assert elapsed < 10, f"scan took {elapsed:.1f}s"
+    assert json.loads(result.stdout)["agent_audit"]["tool_audit"]["per_model"]["tiny:latest"]["status"] in (
+        "CLEAN", "NO_TOOLS", "NOT_ASSESSED")
+
+
+def test_the_original_nested_array_repro_still_warns(audit):
+    assert audit('{"tools":[{"x":[[[1]]],"name":"bash"}]}')["status"] == "WARN"

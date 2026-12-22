@@ -135,10 +135,12 @@ UNPARSEABLE = "tool list could not be parsed"
 MAX_LIST_FAILURES = 10  # each failed parse can cost up to the whole text
 
 _TOOLS_KEY = re.compile(r'"(?:tools|functions)"\s*:\s*(?=\[)')
-_JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*(?:"|\Z)|[{}]', re.DOTALL)  # a string (to the end if unclosed) or a brace
+# String arm, unrolled. The optional \\? lets a string that ends in a lone backslash finish at the end of
+# the text: otherwise it fails and the tokenizer retries from every later quote (quadratic).
+_JSON_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*\\?(?:"|\Z)|[{}]', re.DOTALL)  # a string (to the end if unclosed) or a brace
 _COLON = re.compile(r"\s*:\s*")
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"', re.DOTALL)
-_NEST_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*(?:"|\Z)|[\[\]{}]', re.DOTALL)
+_NEST_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*\\?(?:"|\Z)|[\[\]{}]', re.DOTALL)
 _decoder = json.JSONDecoder()
 
 
