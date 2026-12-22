@@ -196,6 +196,36 @@ def _standalone_names(text: str) -> list[str]:
     return names
 
 
+# The same objects read without trusting string boundaries. A stray quote shifts every later
+# string by one, so the string-aware pass above can lose a definition that follows it; this
+# pass cannot be shifted, because it never pairs quotes. Each pass covers what the other misses
+# (braces inside strings for this one, stray quotes for the first). Names are short, so the
+# value is bounded, which also keeps every attempt cheap.
+_LOOSE_TOKEN = re.compile(r'[{}]|"name"\s*:\s*"([^"\\]{0,200})"|"parameters"\s*:')
+
+
+def _loose_names(text: str) -> list[str]:
+    names: list[str] = []
+    stack: list[list] = []  # one [name, has_parameters] per open object
+    for match in _LOOSE_TOKEN.finditer(text):
+        token = match.group()
+        if token == "{":
+            stack.append([None, False])
+        elif token == "}":
+            if stack:
+                name, has_parameters = stack.pop()
+                if name and has_parameters:
+                    names.append(name)
+        elif stack:
+            if match.lastindex:  # "name": "<text>"
+                if stack[-1][0] is None:
+                    stack[-1][0] = match.group(1)
+            else:  # "parameters":
+                stack[-1][1] = True
+    names.extend(name for name, has_parameters in stack if name and has_parameters)
+    return names
+
+
 def _extract_tool_names(text: str, problems: list[str] | None = None) -> list[str]:
     """
     Heuristic: scan text for embedded JSON tool/function schemas and extract tool names.
@@ -254,8 +284,8 @@ def _extract_tool_names(text: str, problems: list[str] | None = None) -> list[st
             problems.append(UNPARSEABLE)
             break
 
-    # Pattern 2: a standalone tool definition (a name next to its parameters)
-    for name in _standalone_names(text):
+    # Pattern 2: a standalone tool definition (a name next to its parameters), read twice
+    for name in (*_standalone_names(text), *_loose_names(text)):
         _add(name)
 
     return names

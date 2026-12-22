@@ -383,3 +383,47 @@ def test_timing_hostile_template_does_not_stall_a_scan(raw_server):
 
 def test_the_original_nested_array_repro_still_warns(audit):
     assert audit('{"tools":[{"x":[[[1]]],"name":"bash"}]}')["status"] == "WARN"
+
+
+# ---------------------------------------------------------------------------
+# Brief #10, test 2. A stray quote must not hide a tool definition
+# ---------------------------------------------------------------------------
+
+TOOL = '{"name":"bash","parameters":{}}'
+
+STRAY_QUOTES = {
+    "unterminated-500": '"' + "x" * 500 + TOOL,
+    "unterminated-then-newline": '"' + "x" * 500 + "\n" + TOOL,
+    "stray-before-and-after": '"junk ' + TOOL + ' junk"',
+    "two-stray-rebalanced": '"junk ' + TOOL + ' "',
+    "quote-in-description": '{"description":"say "hi" now","name":"bash","parameters":{}}',
+    "stray-before-nested-array-list": '"junk {"tools":[{"x":[[[1]]],"name":"bash"}]}',
+    "backslash-run-before-tool": '"' + "\\" * 7 + " " + TOOL,
+}
+
+
+@pytest.mark.parametrize("case", list(STRAY_QUOTES))
+def test_a_stray_quote_does_not_hide_a_tool_definition(case):
+    names, problems = extract(STRAY_QUOTES[case])
+    assert "bash" in names, (names, problems)
+
+
+def test_a_stray_quote_does_not_hide_a_tool_from_a_scan(audit):
+    assert audit(STRAY_QUOTES["unterminated-500"])["status"] == "WARN"
+
+
+@pytest.mark.parametrize("text", [
+    'He said "hello and left; the name is "Bob" and the parameters are fine',
+    '"' + "x" * 500,
+    '{"name":"Bob"} "parameters": 5',
+    '{"description":"say "hi"","other":{"name":"x"},"parameters":{}}',
+])
+def test_text_with_stray_quotes_but_no_tool_stays_clean(text):
+    assert extract(text)[0] in ([], ["x"]) and extract(text)[1] == []
+    assert "bash" not in extract(text)[0]
+
+
+def test_loose_pass_adds_no_time_to_the_hostile_shapes():
+    for shape in ("name-no-parameters", "objects-with-name", "unterminated-strings", "open-braces"):
+        small, large = _best_time(SHAPES[shape](60_000)), _best_time(SHAPES[shape](240_000))
+        assert large < 9 * max(small, 0.01), (shape, small, large)
