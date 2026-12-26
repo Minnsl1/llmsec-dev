@@ -58,8 +58,12 @@ The baseline is written by the scanner to `~/.ollama-scan/model-baselines.json`
 model's entry, or the whole file, to start a new baseline on the next scan.
 
 **Module 3 — SSRF Probe**
-Sends safe loopback payloads to `/api/pull` to determine whether Ollama
-validates registry URLs or resolves arbitrary hosts. Only an Ollama-shaped
+Sends five internal-address payloads to `POST /api/pull` (loopback, the cloud
+metadata address `169.254.169.254` and an RFC1918 address, all on closed port 1)
+to determine whether Ollama validates registry URLs or resolves arbitrary hosts.
+Each probe records the endpoint, HTTP status, `Server` header and whether the
+body was an Ollama-shaped error (`response_body`: `ollama_error` or `other`); a
+proxy can imitate either, so they do not prove who answered. Only an Ollama-shaped
 JSON error counts as evidence (a real Ollama answers `400 {"error": "invalid
 model name"}`); an HTML page, empty body or other non-Ollama answer is
 inconclusive. Reported as **Not assessed** (never PASS) when the target
@@ -308,7 +312,7 @@ Module 2 — Model Integrity
  SHA256: 2 baselines stored, 1 BASELINE_MATCH, 0 CHANGED
 
 Module 3 — SSRF Probe
- 3 payloads rejected — input validation OK
+ 5 payloads rejected — input validation OK
 
 Module 4 — Agent Audit (1 model loaded)
  Tool schema        WARN   high-risk tools: bash, file_write

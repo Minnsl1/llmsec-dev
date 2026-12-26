@@ -355,6 +355,15 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
                   "| Model | Status |", "|-------|--------|"]
         lines += [f"| {_md(r.get('model', ''))} | {_md(r.get('status', ''))} |" for r in digests]
 
+    probes = findings.get("ssrf_probe", {}).get("probes") or []
+    if probes:
+        lines += ["", "---", "", "## SSRF Probes", "",
+                  "| Endpoint | Payload | Result | HTTP | Server header | Response body |",
+                  "|----------|---------|--------|------|---------------|---------------|"]
+        for p in probes:
+            cells = (p.get(k) for k in ("endpoint", "payload", "result", "status_code", "server_header", "response_body"))
+            lines.append("| " + " | ".join("—" if c is None else _md(c) for c in cells) + " |")
+
     found = _advisories(findings.get("infra_scan"))
     if found:
         lines += ["", "---", "", "## Known Vulnerability Advisories", ""]

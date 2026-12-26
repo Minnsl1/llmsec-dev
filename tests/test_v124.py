@@ -1,10 +1,11 @@
 """v1.2.4: findings from the live-scan audit."""
 import json
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
-from ollama_scan.modules import advisories, agent_audit, model_verify, report
+from ollama_scan.modules import advisories, agent_audit, model_verify, report, ssrf_probe
 
 # ---------------------------------------------------------------------------
 # P1-A: a matching digest is a baseline match, not a verification
@@ -136,3 +137,66 @@ def test_unreadable_advisory_has_no_counted_severity():
     with patch.object(advisories, "_fetch_page", return_value={"vulns": [vuln]}):
         found = advisories.lookup("0.30.5")
     assert (found[0]["status"], found[0]["severity"], found[0]["database_severity"]) == ("NOT_ASSESSED", None, "HIGH")
+
+
+# ---------------------------------------------------------------------------
+# P2-B: every SSRF probe says what was sent where, and what came back
+# ---------------------------------------------------------------------------
+
+
+def _reply(status=400, body=None, server=None):
+    reply = MagicMock(status_code=status, headers={"Server": server} if server else {}, content=b"x")
+    if body is None:
+        reply.json.side_effect = ValueError("not json")
+    else:
+        reply.json.return_value = body
+    return reply
+
+
+def _probe(reply):
+    with patch.object(ssrf_probe.requests, "post", return_value=reply) as post:
+        out = ssrf_probe.run("http://localhost:11434")
+    return out, [call.kwargs["json"]["name"] for call in post.call_args_list]
+
+
+def test_probes_cover_metadata_and_private_ranges_on_a_closed_port():
+    _, sent = _probe(_reply(body={"error": "invalid model name"}))
+    assert "http://169.254.169.254:1/nonexistent" in sent
+    assert "http://10.255.255.1:1/nonexistent" in sent
+    assert all(url.endswith(":1/nonexistent") for url in sent)  # nothing real can be fetched
+
+
+def test_each_probe_records_endpoint_status_and_response_shape(capsys):
+    out, _ = _probe(_reply(body={"error": "invalid model name"}, server="Caddy"))
+    for probe in out["probes"]:
+        assert probe["endpoint"] == "POST /api/pull"
+        assert probe["status_code"] == 400
+        assert probe["server_header"] == "Caddy"
+        assert probe["response_body"] == "ollama_error"
+    table = capsys.readouterr().out
+    assert "POST /api/pull" in table and "400" in table
+    md = report._render_markdown({"ssrf_probe": out})
+    assert "## SSRF Probes" in md and "| POST /api/pull | http://169.254.169.254:1/nonexistent | ok | 400 | Caddy |" in md
+
+
+@pytest.mark.parametrize("reply, result, body", [
+    (_reply(status=502), "unknown", "other"),
+    (_reply(status=401), "NOT_ASSESSED", "other"),
+])
+def test_non_ollama_answers_are_marked_as_such(reply, result, body):
+    probe = _probe(reply)[0]["probes"][0]
+    assert (probe["result"], probe["status_code"], probe["response_body"]) == (result, reply.status_code, body)
+
+
+def test_server_header_echoing_the_credential_is_not_recorded():
+    reply = _reply(body={"error": "invalid model name"}, server="x sekret-token-123")
+    with patch.object(ssrf_probe.requests, "post", return_value=reply):
+        out = ssrf_probe.run("http://localhost:11434", headers={"Authorization": "Bearer sekret-token-123"})
+    assert "sekret-token-123" not in json.dumps(out)
+
+
+def test_probe_with_no_response_has_no_status():
+    with patch.object(ssrf_probe.requests, "post", side_effect=requests.Timeout):
+        probe = ssrf_probe.run("http://localhost:11434")["probes"][0]
+    assert (probe["result"], probe["status_code"], probe["server_header"], probe["response_body"]) == (
+        "WARN", None, None, None)

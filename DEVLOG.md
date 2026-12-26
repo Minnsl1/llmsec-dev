@@ -15,6 +15,11 @@ Findings from a live-scan audit of v1.2.3.
 - A matching model digest is `BASELINE_MATCH`, not `VERIFIED`: it detects change since the first scan, not provenance
 - The agent audit states that it sees Ollama-visible config only, and LLM03 stays in the report after a clean audit
 - JSON advisory `severity` is now the severity the scan counts (`UNVERIFIED` is `LOW`, was `MEDIUM`); the advisory's own rating is `database_severity`
+- SSRF probes record endpoint, HTTP status, `Server` header and response shape; the markdown report lists them. Added cloud-metadata and RFC1918 payloads (closed port 1)
+
+**Known gaps**
+- `server_header` and `response_body` can be imitated by a proxy, so they do not prove who answered a probe
+- The HTML report has no SSRF probe table
 
 ---
 
