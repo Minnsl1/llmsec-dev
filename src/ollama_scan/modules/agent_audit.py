@@ -20,6 +20,12 @@ from ollama_scan.modules import target
 
 console = Console()
 
+# What a clean result here does and does not cover. Shown wherever the result is.
+SCOPE_NOTE = (
+    "inspects Ollama-visible model config only; agent frameworks outside Ollama "
+    "(tool permissions, external content ingestion) are not assessed"
+)
+
 # High-risk tool names commonly exposed in agentic LLM stacks
 HIGH_RISK_TOOLS = {
     "shell", "bash", "exec", "run_command", "subprocess",
@@ -503,6 +509,8 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
     )
 
     console.print(table)
+    if running:
+        console.print(target.plain(f"Agent audit {SCOPE_NOTE}.", "dim"), soft_wrap=True)
     console.print()
 
     unreadable = {

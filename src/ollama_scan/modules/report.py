@@ -16,7 +16,7 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
-from ollama_scan.modules import model_verify, target
+from ollama_scan.modules import agent_audit, model_verify, target
 from ollama_scan.modules.compliance_export import (
     run_compliance_export,
     not_assessed_findings,
@@ -237,11 +237,23 @@ def _module_label(data, name: str | None = None) -> str:
         return f"➖ Not applicable — {reason}"
     if level == "partial":
         return "◐ Partially assessed"
+    if name == "agent_audit":
+        return "✅ OK (Ollama-visible config only)"
     return "✅ OK"
 
 
+def _scope_limit(data, name: str) -> str | None:
+    """The standing limit on what a module that did run can see, if it has one."""
+    if name == "agent_audit" and module_assessment(data, name)[0] in ("full", "partial"):
+        return agent_audit.SCOPE_NOTE
+    return None
+
+
 def coverage(findings: dict, skipped: list[str] | None = None) -> dict:
-    """``{"coverage": "full"|"partial", "reasons": [...]}`` — which modules actually assessed the target."""
+    """
+    ``{"coverage": "full"|"partial", "reasons": [...], "notes": [...]}`` — which modules
+    actually assessed the target. ``notes`` are limits that hold even at "full".
+    """
     reasons: list[str] = []
     for name in MODULE_KEYS:
         if name in findings:
@@ -254,7 +266,8 @@ def coverage(findings: dict, skipped: list[str] | None = None) -> dict:
                 reasons.append(f"{name}: partially assessed ({why})")
         else:
             reasons.append(f"{name}: skipped")
-    return {"coverage": "partial" if reasons else "full", "reasons": reasons}
+    notes = [f"{name}: {note}" for name, data in findings.items() if (note := _scope_limit(data, name))]
+    return {"coverage": "partial" if reasons else "full", "reasons": reasons, "notes": notes}
 
 
 def module_status(findings: dict) -> dict:
@@ -263,6 +276,8 @@ def module_status(findings: dict) -> dict:
     for name, data in findings.items():
         level, why = module_assessment(data, name)
         out[name] = {"issues": _module_has_issues(data), "assessment": level, "reason": why}
+        if note := _scope_limit(data, name):
+            out[name]["scope_limit"] = note
         if _advisories(data):
             out[name]["advisories"] = len(_advisories(data))
     return out
@@ -283,7 +298,9 @@ def owasp_entries(findings: dict) -> list[dict]:
     OWASP LLM Top 10 entries that apply to *this* scan: ``triggered`` when the
     mapped finding fired, ``not_assessed`` when its check had no usable data.
     Entries with a clean result are omitted, so the section never reads as a
-    list of detected issues the scan did not find.
+    list of detected issues the scan did not find. The exception is the agent
+    entry: a clean audit sees only part of an agent, so it stays, as
+    ``assessed_limited``.
     """
     flat = _extract_compliance_findings(findings)
     sha_changed = any(r.get("status") == "CHANGED" for r in findings.get("model_verify", {}).get("sha256_results") or [])
@@ -294,6 +311,8 @@ def owasp_entries(findings: dict) -> list[dict]:
             state = "triggered"
         elif any(v == "NOT_ASSESSED" for v in values):
             state = "not_assessed"
+        elif key == "agent" and "CLEAN" in values:
+            state = "assessed_limited"
         else:
             continue
         out.append({**OWASP_MAP[key], "state": state})
@@ -316,6 +335,7 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
         f"**Overall Severity:** {sev}  ",
         f"**Severity drivers:** {_md('; '.join(drivers)) if drivers else 'no findings above INFO'}  ",
         *([f"**Coverage:** {cov['coverage']}" + (f" — {_md('; '.join(cov['reasons']))}" if cov["reasons"] else "") + "  "] if cov else []),
+        *([f"**Scope limits:** {_md('; '.join(cov['notes']))}  "] if cov and cov["notes"] else []),
         *([f"**Credentials:** {_md(meta['credentials'])}  "] if meta and meta.get("credentials") else []),
         "",
         "---",
@@ -361,6 +381,9 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
         if entry["state"] == "triggered":
             lines.append(f"### {label} — {entry['name']}")
             lines.append(f"> {entry['relevance']}")
+        elif entry["state"] == "assessed_limited":
+            lines.append(f"### {label} — {entry['name']} (assessed within Ollama-visible scope only)")
+            lines.append(f"> No issue found. The agent audit {agent_audit.SCOPE_NOTE}.")
         else:
             lines.append(f"### {label} — {entry['name']} (not assessed)")
             lines.append("> No usable data for this check, so it is neither confirmed nor ruled out.")
@@ -397,10 +420,11 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
     # Build OWASP rows
     owasp_rows = ""
     for entry in owasp_entries(findings):
-        relevance = (
-            entry["relevance"] if entry["state"] == "triggered"
-            else "Not assessed — no usable data for this check."
-        )
+        relevance = {
+            "triggered": entry["relevance"],
+            "not_assessed": "Not assessed — no usable data for this check.",
+            "assessed_limited": f"No issue found, assessed within Ollama-visible scope only: the agent audit {agent_audit.SCOPE_NOTE}.",
+        }[entry["state"]]
         owasp_rows += (
             f"<tr>"
             f"<td><strong>{esc(entry['id'] or '—')}</strong></td>"
@@ -460,6 +484,8 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
     if cov:
         detail = "; ".join(cov["reasons"])
         coverage_html = f"<p><strong>Coverage:</strong> {esc(cov['coverage'])}" + (f" — {esc(detail)}" if detail else "") + "</p>"
+        if cov["notes"]:
+            coverage_html += f"<p><strong>Scope limits:</strong> {esc('; '.join(cov['notes']))}</p>"
 
     document = f"""<!DOCTYPE html>
 <html lang="en">
@@ -644,6 +670,7 @@ def render(
         output_data["reasons"] = reasons
         output_data["coverage"] = cov["coverage"]
         output_data["coverage_reasons"] = cov["reasons"]
+        output_data["coverage_notes"] = cov["notes"]
         output_data["module_status"] = module_status(findings)
         output_data["owasp"] = owasp_entries(findings)
         if meta:

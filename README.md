@@ -79,6 +79,15 @@ model and checks (reported as **Not assessed** if the target requires credential
 - *Injection surface* — identifies external content ingestion keywords in
   system prompts and chat templates
 
+**Scope limit:** the agent audit inspects Ollama-visible model config only
+(modelfile, system prompt, template). Agent frameworks outside Ollama — their
+tool permissions and the external content they feed the model — are not
+assessed, so a clean result says nothing about them. Reports say so: the module
+reads `OK (Ollama-visible config only)`, the OWASP LLM03 entry stays as
+*assessed within Ollama-visible scope only*, and JSON carries `coverage_notes`
+and `module_status.agent_audit.scope_limit`. The note does not by itself make
+`coverage` `partial`.
+
 **Module 5 — Config Hardening**
 Reports the observed bind scope (an upper bound, not proof of external
 reachability). Remediation is printed only when a finding triggered it (port
@@ -110,7 +119,7 @@ on the far end of an SSH tunnel:
 
 **Module 6 — Report**
 Aggregates all findings, maps triggered or unassessed checks to OWASP LLM Top 10 2026
-(entries that did not apply are omitted) with severity scoring
+(entries that did not apply are omitted, except LLM03 after a clean agent audit; see Module 4) with severity scoring
 (CRITICAL / HIGH / MEDIUM / LOW / INFO) with the reasons behind it (a module with
 any warning is at least LOW, with an error at least MEDIUM), reports scan
 `coverage` (`full` / `partial`), and optionally exports a compliance report.
