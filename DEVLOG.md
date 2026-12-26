@@ -7,7 +7,7 @@
 
 ## 2026-12-26 — v1.2.4 (unreleased)
 
-**Status:** not released, version not bumped.
+**Status:** not released, version not bumped. The full test suite passes (716 passed).
 
 Findings from a live-scan audit of v1.2.3.
 
@@ -16,8 +16,13 @@ Findings from a live-scan audit of v1.2.3.
 - The agent audit states that it sees Ollama-visible config only, and LLM03 stays in the report after a clean audit
 - JSON advisory `severity` is now the severity the scan counts (`UNVERIFIED` is `LOW`, was `MEDIUM`); the advisory's own rating is `database_severity`
 - SSRF probes record endpoint, HTTP status, `Server` header and response shape; the markdown report lists them. Added cloud-metadata and RFC1918 payloads (closed port 1)
+- `scan` with markdown output (the default) puts only the report on stdout; tables and banners go to stderr
+
+**Checked, no change**
+- README dashes are valid UTF-8; the `?"` seen in PowerShell 5.1 was a display artifact
 
 **Known gaps**
+- `--report-file` still applies to HTML only
 - `server_header` and `response_body` can be imitated by a proxy, so they do not prove who answered a probe
 - The HTML report has no SSRF probe table
 

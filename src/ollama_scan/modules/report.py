@@ -651,14 +651,14 @@ def render(
     ``meta`` carries scan-level context (target, credentials label, skipped
     modules); it is shown in JSON/Markdown and never contains credential values.
 
-    For ``fmt == "json"`` stdout carries only the JSON document; decorations
-    go to stderr so the output can be piped to a parser.
+    For ``fmt == "json"`` and ``"markdown"`` stdout carries only the document;
+    decorations go to stderr so the output can be piped or redirected to a file.
     """
     findings = target.scrub(findings)
     sev, reasons = _severity_with_reasons(findings)
     meta = meta or {}
     cov = coverage(findings, meta.get("skipped"))
-    console = Console(stderr=True) if fmt == "json" else globals()["console"]
+    console = globals()["console"] if fmt == "html" else Console(stderr=True)
     console.rule("[cyan]Module 6 — Compliance Report[/cyan]")
 
     # Build compliance section if a profile is provided
@@ -694,10 +694,9 @@ def render(
             console.print(render_compliance_markdown(compliance_result, na, unmapped), markup=False, emoji=False, soft_wrap=True)
     else:
         # Default: Markdown
-        md = _render_markdown(findings, cov, meta)
-        console.print(md, markup=False, emoji=False, soft_wrap=True)
+        print(_render_markdown(findings, cov, meta))
         if compliance_result:
-            console.print(render_compliance_markdown(compliance_result, na, unmapped), markup=False, emoji=False, soft_wrap=True)
+            print(render_compliance_markdown(compliance_result, na, unmapped))
 
     color = {"CRITICAL": "red", "HIGH": "orange1", "MEDIUM": "yellow", "LOW": "green", "INFO": "cyan"}.get(sev, "white")
     console.print(Panel.fit(

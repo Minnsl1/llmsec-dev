@@ -168,8 +168,8 @@ def scan(
 
     results = {}
 
-    # In JSON mode stdout must carry only the document: module/banner output goes to stderr.
-    with contextlib.redirect_stdout(sys.stderr) if output == "json" else contextlib.nullcontext():
+    # In JSON and Markdown mode stdout must carry only the document: module/banner output goes to stderr.
+    with contextlib.redirect_stdout(sys.stderr) if output != "html" else contextlib.nullcontext():
         _banner()
         console.print("[bold]Target:[/bold]", target.plain(target.display_host(host)))
         console.print(f"[bold]Credentials:[/bold] {target.credentials_label(headers)}\n")

@@ -167,6 +167,7 @@ ollama-scan scan --profile all
 
 # Structured output
 ollama-scan scan --output json > report.json
+ollama-scan scan > report.md               # markdown (the default); progress stays on stderr
 ollama-scan scan --output html --report-file report.html
 
 # Skip a module
@@ -332,7 +333,8 @@ Overall Severity: CRITICAL
 JSON output (`--output json`) also carries `overall_severity`, `reasons`,
 `coverage` / `coverage_reasons`, a per-module `module_status`
 (`issues`, `assessment`: `full` | `partial` | `none` | `na`, `reason`), and a `scan` block (`target`, `credentials`:
-`supplied` | `none`). stdout is pure JSON; decoration goes to stderr.
+`supplied` | `none`). With `scan`, stdout is pure JSON (or, by default, only the
+markdown report); module tables and banners go to stderr.
 
 `INFO` means nothing above informational level fired (1.1.x reported `LOW`
 here), so `--fail-on low` no longer fails a clean scan.

@@ -4,7 +4,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
+from typer.testing import CliRunner
 
+from ollama_scan import cli
 from ollama_scan.modules import advisories, agent_audit, model_verify, report, ssrf_probe
 
 # ---------------------------------------------------------------------------
@@ -200,3 +202,35 @@ def test_probe_with_no_response_has_no_status():
         probe = ssrf_probe.run("http://localhost:11434")["probes"][0]
     assert (probe["result"], probe["status_code"], probe["server_header"], probe["response_body"]) == (
         "WARN", None, None, None)
+
+
+# ---------------------------------------------------------------------------
+# P3-A: -o markdown puts only the report on stdout
+# ---------------------------------------------------------------------------
+
+
+def _assert_clean_markdown(out):
+    assert out.startswith("# 🔐 ollama-scan Security Report")
+    assert "## Findings Summary" in out
+    assert not any("\u2500" <= c <= "\u257f" for c in out)  # no Rich rules, panels or tables
+    assert "\x1b" not in out
+
+
+def test_markdown_render_keeps_decoration_off_stdout(capsys):
+    report.render({"agent_audit": _agent()}, fmt="markdown", profile="general", meta={})
+    captured = capsys.readouterr()
+    _assert_clean_markdown(captured.out)
+    assert "## Compliance Framework Mapping" in captured.out
+    assert "Module 6" in captured.err and "Overall Severity: " in captured.err
+
+
+def test_scan_markdown_stdout_is_only_the_report():
+    args = ["scan", "--fail-on", "never"]
+    for module in ("infra", "model", "agent", "harden"):
+        args += ["--skip", module]
+    with patch.object(ssrf_probe.requests, "post", return_value=_reply(body={"error": "invalid model name"})), \
+            patch.object(cli, "_probe_reachable", return_value=None):
+        result = CliRunner().invoke(cli.app, args)
+    assert result.exit_code == 0, result.output
+    _assert_clean_markdown(result.stdout)
+    assert "SSRF Probe Results" in result.stderr and "Target:" in result.stderr
