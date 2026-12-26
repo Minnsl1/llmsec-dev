@@ -159,14 +159,25 @@ def cvss3_base_score(vector: str) -> float | None:
     return scaled / 100000 if scaled % 10000 == 0 else (scaled // 10000 + 1) / 10
 
 
-def _severity(vuln: dict) -> str:
-    """MEDIUM / HIGH / CRITICAL from the advisory's CVSS v3 vector or database rating."""
+def _database_severity(vuln: dict) -> str | None:
+    """LOW / MEDIUM / HIGH / CRITICAL from the CVSS v3 vector or database rating; None if neither is readable."""
     for entry in vuln.get("severity") or []:
         score = cvss3_base_score(entry.get("score", ""))
         if score is not None:
-            return "CRITICAL" if score >= 9.0 else "HIGH" if score >= 7.0 else "MEDIUM"
+            return "CRITICAL" if score >= 9.0 else "HIGH" if score >= 7.0 else "MEDIUM" if score >= 4.0 else "LOW"
     rating = str((vuln.get("database_specific") or {}).get("severity") or "").upper()
-    return rating if rating in SEVERITY_ORDER else "MEDIUM"
+    rating = "MEDIUM" if rating == "MODERATE" else rating
+    return rating if rating in ("LOW", *SEVERITY_ORDER) else None
+
+
+def _counted_severity(status: str, database: str | None) -> str | None:
+    """
+    The severity this scan counts an advisory as: an AFFECTED one at its database
+    rating but at least MEDIUM, an UNVERIFIED one as LOW, an unread one not at all.
+    """
+    if status == AFFECTED:
+        return database if database in SEVERITY_ORDER else "MEDIUM"
+    return "LOW" if status == UNVERIFIED else None
 
 
 def _is_list_of(value, kind: type) -> bool:
@@ -267,11 +278,13 @@ def lookup(version: str) -> list[dict]:
             continue
         status, note = result
         vid = target.clean(vuln["id"])
+        database = _database_severity(vuln)
         out.append({
             "id": vid,
             "status": status,
             "note": note,
-            "severity": _severity(vuln),
+            "severity": _counted_severity(status, database),
+            "database_severity": database,
             "summary": vuln.get("summary") or "No summary available",
             "aliases": vuln.get("aliases") or [],
             "url": f"https://osv.dev/vulnerability/{quote(vid, safe='-._')}",

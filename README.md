@@ -230,6 +230,11 @@ scanner switches to ASCII on its own. To keep the Unicode output, run
 | `UNVERIFIED` | No fixed version is recorded, a range has no events, or a version in a range cannot be compared, so the database cannot say whether your version is affected | LOW |
 | `NOT_ASSESSED` | No parseable `X.Y.Z` release version (including the `0.0.0` placeholder), OSV unreachable or answering with an incomplete or malformed result, or `--offline` | none |
 
+In JSON, each advisory's `severity` is the one the scan counts it as (the table
+above; `null` for a single advisory that could not be read), and
+`database_severity` is what the advisory itself records (`LOW` to `CRITICAL`, or
+`null` when it records nothing readable).
+
 Advisories of either kind show as **⚠ Advisories**, never OK. Many Go
 vulnerability database entries for Ollama record no fixed version, so check the
 linked advisory upstream before acting on an `UNVERIFIED` one.

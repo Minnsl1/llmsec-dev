@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-12-26 — v1.2.4 (unreleased)
+
+**Status:** not released, version not bumped.
+
+Findings from a live-scan audit of v1.2.3.
+
+**Changed**
+- A matching model digest is `BASELINE_MATCH`, not `VERIFIED`: it detects change since the first scan, not provenance
+- The agent audit states that it sees Ollama-visible config only, and LLM03 stays in the report after a clean audit
+- JSON advisory `severity` is now the severity the scan counts (`UNVERIFIED` is `LOW`, was `MEDIUM`); the advisory's own rating is `database_severity`
+
+---
+
 ## 2026-12-21 — v1.2.3
 
 **Status:** ✅ live on PyPI (2026-12-22 UTC), tagged `v1.2.3` at `3fd13ec`, 695 tests passing on Windows (528 in v1.2.2), CI green

@@ -2,7 +2,9 @@
 import json
 from unittest.mock import patch
 
-from ollama_scan.modules import agent_audit, model_verify, report
+import pytest
+
+from ollama_scan.modules import advisories, agent_audit, model_verify, report
 
 # ---------------------------------------------------------------------------
 # P1-A: a matching digest is a baseline match, not a verification
@@ -97,3 +99,40 @@ def test_agent_console_output_states_the_scope(capsys):
             patch.object(agent_audit, "_get_model_info", return_value=info):
         agent_audit.run("http://localhost:11434")
     assert agent_audit.SCOPE_NOTE in " ".join(capsys.readouterr().out.split())
+
+
+# ---------------------------------------------------------------------------
+# P2-A: an advisory's severity is the one it is counted as
+# ---------------------------------------------------------------------------
+
+
+def _vuln(vid, events, rating=None):
+    vuln = {"id": vid, "affected": [{"package": {"name": advisories.PACKAGE},
+                                     "ranges": [{"type": "SEMVER", "events": events}]}]}
+    if rating:
+        vuln["database_specific"] = {"severity": rating}
+    return vuln
+
+
+@pytest.mark.parametrize("events, rating, expected", [
+    ([{"introduced": "0"}], None, ("UNVERIFIED", "LOW", None)),
+    ([{"introduced": "0"}], "CRITICAL", ("UNVERIFIED", "LOW", "CRITICAL")),
+    ([{"introduced": "0"}, {"fixed": "9.0.0"}], "HIGH", ("AFFECTED", "HIGH", "HIGH")),
+    ([{"introduced": "0"}, {"fixed": "9.0.0"}], "LOW", ("AFFECTED", "MEDIUM", "LOW")),
+    ([{"introduced": "0"}, {"fixed": "9.0.0"}], "MODERATE", ("AFFECTED", "MEDIUM", "MEDIUM")),
+    ([{"introduced": "0"}, {"fixed": "9.0.0"}], None, ("AFFECTED", "MEDIUM", None)),
+])
+def test_advisory_severity_matches_how_it_is_counted(events, rating, expected):
+    with patch.object(advisories, "_fetch_page", return_value={"vulns": [_vuln("GO-1", events, rating)]}):
+        found = advisories.lookup("0.30.5")
+    assert (found[0]["status"], found[0]["severity"], found[0]["database_severity"]) == expected
+    if found[0]["status"] == "UNVERIFIED":
+        assert report._severity({"infra_scan": {"cves": found}}) == found[0]["severity"]
+
+
+def test_unreadable_advisory_has_no_counted_severity():
+    vuln = {**_vuln("GO-1", [{"introduced": "0"}], "HIGH")}
+    vuln["affected"][0]["package"] = "not an object"
+    with patch.object(advisories, "_fetch_page", return_value={"vulns": [vuln]}):
+        found = advisories.lookup("0.30.5")
+    assert (found[0]["status"], found[0]["severity"], found[0]["database_severity"]) == ("NOT_ASSESSED", None, "HIGH")
