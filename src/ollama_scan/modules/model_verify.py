@@ -6,7 +6,8 @@ Checks:
   in ~/.ollama-scan/model-baselines.json the first time the model is seen, and later
   scans compare against it. A different digest is reported as CHANGED; the stored
   baseline is not updated, so delete the entry (or the file) to accept the change.
-  Weight files are not read or hashed.
+  Weight files are not read or hashed. A match is BASELINE_MATCH: unchanged since
+  the first scan (trust on first use), not a registry or provenance check.
 - Chat template scanner: flags injection phrases in each model's template (read with
   POST /api/show). A model that cannot be read is NOT_ASSESSED, never clean.
 """
@@ -23,6 +24,11 @@ from ollama_scan.modules import target
 console = Console()
 
 BASELINE_FILE = Path.home() / ".ollama-scan" / "model-baselines.json"
+
+INTEGRITY_NOTE = (
+    "BASELINE_MATCH means the digest is unchanged since this scanner first saw the model; "
+    "it is not a registry or provenance check."
+)
 
 # Known suspicious patterns in GGUF chat templates (prompt injection markers)
 INJECTION_PATTERNS = [
@@ -114,7 +120,7 @@ def _check_model_integrity(model: dict) -> dict:
     Returns a dict with keys: model, sha256, status
     Status values:
       NEW      — first time seen; baseline stored
-      VERIFIED — digest matches stored baseline
+      BASELINE_MATCH — digest matches stored baseline
       CHANGED  — digest differs from stored baseline (supply-chain alert)
       NO_DIGEST — Ollama did not provide a digest for this model
     """
@@ -135,7 +141,7 @@ def _check_model_integrity(model: dict) -> dict:
         return {"model": name, "sha256": sha256, "status": "NEW"}
 
     if baselines[name] == sha256:
-        return {"model": name, "sha256": sha256, "status": "VERIFIED"}
+        return {"model": name, "sha256": sha256, "status": "BASELINE_MATCH"}
 
     # Digest changed: flag it. The stored baseline is left as it is (see the module docstring).
     return {
@@ -224,8 +230,8 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         sha256_short = integrity["sha256"][:16] + "…" if len(integrity["sha256"]) > 16 else integrity["sha256"]
 
         status_val = integrity["status"]
-        if status_val == "VERIFIED":
-            status_cell = "[green]VERIFIED[/green]"
+        if status_val == "BASELINE_MATCH":
+            status_cell = "[green]BASELINE_MATCH[/green]"
         elif status_val == "NEW":
             status_cell = "[cyan]NEW (stored)[/cyan]"
         elif status_val == "CHANGED":
@@ -236,6 +242,7 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         integrity_table.add_row(target.plain(name), inj_str, target.plain(sha256_short), status_cell)
 
     console.print(integrity_table)
+    console.print(f"[dim]{INTEGRITY_NOTE}[/dim]")
 
     console.print(
         "[dim]Model CVE lookup: not applicable — Ollama models are not tracked in CVE databases; "
@@ -255,4 +262,5 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         "models": [m.get("name") for m in models],
         "findings": injection_findings,
         "sha256_results": sha256_results,
+        "integrity_note": INTEGRITY_NOTE,
     }

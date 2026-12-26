@@ -7,7 +7,7 @@ Covers:
 - _list_local_models: ConnectionError → empty list returned
 - _check_model_integrity: no digest → NO_DIGEST status
 - _check_model_integrity: new model → NEW status, baseline stored
-- _check_model_integrity: same digest → VERIFIED
+- _check_model_integrity: same digest → BASELINE_MATCH
 - _check_model_integrity: changed digest → CHANGED
 """
 from __future__ import annotations
@@ -87,12 +87,12 @@ def test_check_model_integrity_new_model(tmp_path):
 
 
 def test_check_model_integrity_verified(tmp_path):
-    """Model digest matches stored baseline → VERIFIED."""
+    """Model digest matches stored baseline → BASELINE_MATCH."""
     baseline_file = tmp_path / "model-baselines.json"
     baseline_file.write_text(json.dumps({"llama3.1": "abc123def456"}))
     with patch("ollama_scan.modules.model_verify.BASELINE_FILE", baseline_file):
         result = _check_model_integrity({"name": "llama3.1", "digest": "sha256:abc123def456"})
-    assert result["status"] == "VERIFIED"
+    assert result["status"] == "BASELINE_MATCH"
     assert result["sha256"] == "abc123def456"
 
 

@@ -370,7 +370,7 @@ def test_remote_target_keeps_environment_proxy_and_ca_settings():
 # ---------------------------------------------------------------------------
 
 TEMPLATE_HIT = {"models": ["m"], "findings": [{"model": "m", "injection_patterns": ["bypass"]}],
-                "sha256_results": [{"model": "m", "sha256": "aa", "status": "VERIFIED"}]}
+                "sha256_results": [{"model": "m", "sha256": "aa", "status": "BASELINE_MATCH"}]}
 DIGEST_CHANGED = {"models": ["m"], "findings": [],
                   "sha256_results": [{"model": "m", "sha256": "bb", "status": "CHANGED"}]}
 

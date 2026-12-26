@@ -544,7 +544,7 @@ def test_ssrf_real_ollama_error_shape_is_ok_and_dial_error_is_vulnerable():
 PROTECTED_CLEAN = {
     "infra_scan": {"version": {"status": "ok", "version": "0.30.5"}, "auth": {"status": "ok", "scope": "loopback_only", "challenge": True},
                    "tls": {"status": "INFO"}, "cves": [], "port_exposure": [], "scope": {"scope": "loopback_only"}},
-    "model_verify": {"models": ["m"], "findings": [], "sha256_results": [{"status": "VERIFIED"}], "cve_results": []},
+    "model_verify": {"models": ["m"], "findings": [], "sha256_results": [{"status": "BASELINE_MATCH"}], "cve_results": []},
     "ssrf_probe": {"probes": [{"result": "ok"}]},
     "agent_audit": {"running_models": ["m"], "tool_audit": {"status": "CLEAN"},
                     "inter_agent_trust": {"status": "CLEAN"}, "injection_surface": {"status": "CLEAN"}},

@@ -16,7 +16,7 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
-from ollama_scan.modules import target
+from ollama_scan.modules import model_verify, target
 from ollama_scan.modules.compliance_export import (
     run_compliance_export,
     not_assessed_findings,
@@ -77,7 +77,7 @@ def _has_status(data, wanted: set[str]) -> bool:
 
 def _module_has_issues(data) -> bool:
     """True if the module reported anything in _ISSUE_STATUSES.  Clean results
-    (OK, CLEAN, VERIFIED, SKIPPED, INFO, PASS, …) return False."""
+    (OK, CLEAN, BASELINE_MATCH, SKIPPED, INFO, PASS, …) return False."""
     if _has_status(data, _ISSUE_STATUSES):
         return True
     if not isinstance(data, dict):
@@ -329,6 +329,12 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
     for module, data in findings.items():
         lines.append(f"| {module} | {_md(_module_label(data, module))} |")
 
+    digests = findings.get("model_verify", {}).get("sha256_results") or []
+    if digests:
+        lines += ["", "---", "", "## Model Integrity", "", model_verify.INTEGRITY_NOTE, "",
+                  "| Model | Status |", "|-------|--------|"]
+        lines += [f"| {_md(r.get('model', ''))} | {_md(r.get('status', ''))} |" for r in digests]
+
     found = _advisories(findings.get("infra_scan"))
     if found:
         lines += ["", "---", "", "## Known Vulnerability Advisories", ""]
@@ -410,7 +416,7 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
     for r in findings.get("model_verify", {}).get("sha256_results", []):
         status = r.get("status", "")
         status_color = {
-            "VERIFIED": "#2ecc71",
+            "BASELINE_MATCH": "#2ecc71",
             "NEW": "#3498db",
             "CHANGED": "#e74c3c",
             "NO_DIGEST": "#95a5a6",
@@ -427,6 +433,7 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
     if sha256_rows:
         sha256_section = f"""
         <h2>SHA256 Model Integrity</h2>
+        <p>{model_verify.INTEGRITY_NOTE}</p>
         <table>
           <thead><tr><th>Model</th><th>SHA256</th><th>Status</th></tr></thead>
           <tbody>{sha256_rows}</tbody>

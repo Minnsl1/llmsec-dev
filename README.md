@@ -48,7 +48,9 @@ not clean.
 Scans GGUF modelfile templates for injection patterns. The scanner does not
 hash weight files. It records the digest Ollama reports for each model
 (`/api/tags`) the first time it sees the model, and later runs compare against
-it, so a model that was replaced or re-pulled shows as `CHANGED`.
+it, so a model that was replaced or re-pulled shows as `CHANGED` and an
+unchanged one as `BASELINE_MATCH`. A match only means the digest is the same as
+on the first scan (trust on first use); it is not a registry or provenance check.
 
 The baseline is written by the scanner to `~/.ollama-scan/model-baselines.json`
 (model name to digest, created by the first scan). A
@@ -289,7 +291,7 @@ Module 1 — Infrastructure
 
 Module 2 — Model Integrity
  3 models — templates CLEAN
- SHA256: 2 baselines stored, 1 verified, 0 mismatches
+ SHA256: 2 baselines stored, 1 BASELINE_MATCH, 0 CHANGED
 
 Module 3 — SSRF Probe
  3 payloads rejected — input validation OK
