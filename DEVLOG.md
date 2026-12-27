@@ -5,9 +5,9 @@
 
 ---
 
-## 2026-12-26 — v1.2.4 (unreleased)
+## 2026-12-26 — v1.2.4 (release in preparation)
 
-**Status:** not released, version not bumped. The full test suite passes (716 passed).
+**Status:** version bumped to 1.2.4, being prepared for release, not yet published. The full test suite passes (716 passed).
 
 Findings from a live-scan audit of v1.2.3.
 
