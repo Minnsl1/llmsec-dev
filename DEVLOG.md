@@ -7,7 +7,7 @@
 
 ## 2026-12-26 — v1.2.4
 
-**Status:** ✅ v1.2.4 is live on PyPI, tagged `v1.2.4` at `b5992f0`, 716 tests passing. [GitHub Release](https://github.com/Minnsl1/llmsec-dev/releases/tag/v1.2.4) published 2026-12-29T02:51Z
+**Status:** ✅ v1.2.4 is live on PyPI, tagged `v1.2.4` at `b5992f0`, 716 tests passing. [GitHub Release](https://github.com/Minnsl1/llmsec-dev/releases/tag/v1.2.4) published 2026-12-28 20:51 CST (2026-12-29T02:51Z)
 
 Findings from a live-scan audit of v1.2.3.
 
