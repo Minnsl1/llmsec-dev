@@ -154,6 +154,8 @@ controls" list is never read as compliant.
 
 ## Install
 
+Requires Python 3.14 or newer. `uvx` and `uv tool install` fetch it automatically; `pip` does not.
+
 ```bash
 # No install required
 uvx ollama-scan scan
