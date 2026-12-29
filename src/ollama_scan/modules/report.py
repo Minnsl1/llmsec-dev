@@ -245,6 +245,20 @@ def module_assessment(data, name: str | None = None) -> tuple[str, str]:
     return "full", ""
 
 
+# What a clean result was limited to: the short form in the table, the long one in the scope limits.
+_OK_LIMITS = {
+    "model_verify": "baseline + template keywords",
+    "ssrf_probe": "/api/pull only",
+    "agent_audit": "Ollama-visible config only",
+}
+_SCOPE_LIMITS = {
+    "model_verify": "digest is compared with the first scan, not a registry; template check is a keyword match",
+    "ssrf_probe": "probes POST /api/pull only; other endpoints and Ollama versions' other URL-fetching "
+                  "paths are not tested",
+    "agent_audit": agent_audit.SCOPE_NOTE,
+}
+
+
 def _module_label(data, name: str | None = None) -> str:
     if _module_has_issues(data):
         return "⚠ Issues Found"
@@ -257,15 +271,13 @@ def _module_label(data, name: str | None = None) -> str:
         return f"➖ Not applicable — {reason}"
     if level == "partial":
         return "◐ Partially assessed"
-    if name == "agent_audit":
-        return "✅ OK (Ollama-visible config only)"
-    return "✅ OK"
+    return f"✅ OK ({_OK_LIMITS[name]})" if name in _OK_LIMITS else "✅ OK"
 
 
 def _scope_limit(data, name: str) -> str | None:
     """The standing limit on what a module that did run can see, if it has one."""
-    if name == "agent_audit" and module_assessment(data, name)[0] in ("full", "partial"):
-        return agent_audit.SCOPE_NOTE
+    if name in _SCOPE_LIMITS and module_assessment(data, name)[0] in ("full", "partial"):
+        return _SCOPE_LIMITS[name]
     return None
 
 
@@ -339,6 +351,17 @@ def owasp_entries(findings: dict) -> list[dict]:
     return out
 
 
+_FULL_MEANS = ("every module ran and gave a usable answer; this is not a statement that the target "
+               "is secure (see scope limits)")
+
+
+def _coverage_detail(cov: dict) -> str:
+    """The text after ``Coverage: full|partial``."""
+    if not cov["reasons"]:
+        return _FULL_MEANS
+    return "; ".join(cov["reasons"]) + (" (see scope limits)" if cov["notes"] else "")
+
+
 def _md(value) -> str:
     """One line that cannot open HTML, a link or a new table cell."""
     text = target.clean(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -354,7 +377,7 @@ def _render_markdown(findings: dict, cov: dict | None = None, meta: dict | None 
         f"**Generated:** {now}  ",
         f"**Overall Severity:** {sev}  ",
         f"**Severity drivers:** {_md('; '.join(drivers)) if drivers else 'no findings above INFO'}  ",
-        *([f"**Coverage:** {cov['coverage']}" + (f" — {_md('; '.join(cov['reasons']))}" if cov["reasons"] else "") + "  "] if cov else []),
+        *([f"**Coverage:** {cov['coverage']} — {_md(_coverage_detail(cov))}  "] if cov else []),
         *([f"**Scope limits:** {_md('; '.join(cov['notes']))}  "] if cov and cov["notes"] else []),
         *([f"**Credentials:** {_md(meta['credentials'])}  "] if meta and meta.get("credentials") else []),
         "",
@@ -513,8 +536,7 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
 
     coverage_html = ""
     if cov:
-        detail = "; ".join(cov["reasons"])
-        coverage_html = f"<p><strong>Coverage:</strong> {esc(cov['coverage'])}" + (f" — {esc(detail)}" if detail else "") + "</p>"
+        coverage_html = f"<p><strong>Coverage:</strong> {esc(cov['coverage'])} — {esc(_coverage_detail(cov))}</p>"
         if cov["notes"]:
             coverage_html += f"<p><strong>Scope limits:</strong> {esc('; '.join(cov['notes']))}</p>"
 

@@ -1,8 +1,11 @@
 """
-Module 3 — SSRF Exposure Testing (Read-Only Safe)
+Module 3 — SSRF Exposure Testing
+
+Sends a POST to /api/pull with a URL on closed port 1 as the model name, which
+Ollama should reject. Only that endpoint is probed.
 
 Checks:
-- /api/pull URL injection in `name` field (safe loopback callback)
+- /api/pull URL injection in `name` field (internal addresses, closed port)
 - CVE-2026-5530 SSRF exploitability status (behavioral, not version-gated)
 """
 from __future__ import annotations
@@ -37,8 +40,8 @@ MAX_SERVER_CHARS = 60
 def _probe_pull_endpoint(host: str, payload: str, headers: dict | None = None) -> dict:
     """
     Test if /api/pull resolves arbitrary URLs in the `name` field.
-    A safe, non-destructive probe — the URL will fail to connect,
-    but the error message reveals whether Ollama attempted to resolve it.
+    Sends a POST with a fake model name (a URL nothing listens on) that Ollama
+    should reject; the error message reveals whether it tried to connect.
 
     Besides the verdict, each probe records what was sent where and what came
     back. ``response_body`` describes the shape only (``ollama_error`` or

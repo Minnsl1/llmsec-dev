@@ -130,6 +130,14 @@ on the far end of an SSH tunnel:
 - Tailscale and Hyper-V adapters count as "beyond loopback". Addresses in
   `100.64.0.0/10` are labelled as such in the scope evidence.
 
+**What coverage means**
+`coverage: full` says every module ran and got a usable answer from the target.
+It does not say the target is secure. Each check has limits, printed as *scope
+limits* (`coverage_notes` and `module_status.<module>.scope_limit` in JSON):
+SSRF probes `POST /api/pull` only; model integrity compares digests with the
+first scan, not a registry, and matches keywords in templates; the agent audit
+sees Ollama-visible config only.
+
 **Module 6 — Report**
 Aggregates all findings, maps triggered or unassessed checks to OWASP LLM Top 10 2026
 (entries that did not apply are omitted, except LLM03 after a clean agent audit; see Module 4) with severity scoring

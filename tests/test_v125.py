@@ -223,3 +223,72 @@ def test_mixed_ssrf_answers_are_partial(bad):
 ])
 def test_ssrf_assessment_levels(results, level):
     assert report.module_assessment(_probes(*results), "ssrf_probe")[0] == level
+
+
+# ---------------------------------------------------------------------------
+# P2-B: "full" coverage says what it does not mean
+# ---------------------------------------------------------------------------
+
+CLAUSE = ("every module ran and gave a usable answer; this is not a statement that the target "
+          "is secure (see scope limits)")
+
+
+def _everything():
+    check = {"status": "CLEAN", "per_model": {}}
+    return {
+        "infra_scan": {"auth": {"status": "ok"}, "version": {"status": "ok"}},
+        "model_verify": {"models": ["m"], "findings": [], "sha256_results": [{"model": "m", "status": "NEW"}]},
+        "ssrf_probe": _probes(*["ok"] * 5),
+        "agent_audit": {"running_models": ["m"], "tool_audit": dict(check),
+                        "inter_agent_trust": dict(check), "injection_surface": dict(check)},
+        "config_harden": {"binding": {"status": "ok"}},
+    }
+
+
+def test_full_coverage_is_qualified_in_markdown_and_html_but_not_in_json(capsys):
+    findings = _everything()
+    cov = report.coverage(findings)
+    assert cov["coverage"] == "full"
+    assert f"**Coverage:** full — {CLAUSE}  " in report._render_markdown(findings, cov)
+    assert f"<strong>Coverage:</strong> full — {CLAUSE}</p>" in report._render_html(findings, cov)
+    report.render(findings, fmt="json", meta={})
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["coverage"] == "full"
+    assert [n.split(":")[0] for n in doc["coverage_notes"]] == ["model_verify", "ssrf_probe", "agent_audit"]
+    assert "/api/pull only" in doc["module_status"]["ssrf_probe"]["scope_limit"]
+    assert "not a registry" in doc["module_status"]["model_verify"]["scope_limit"]
+
+
+def test_partial_coverage_points_at_the_scope_limits():
+    findings = {"ssrf_probe": _probes(*["ok"] * 5)}
+    cov = report.coverage(findings)
+    for text in (report._render_markdown(findings, cov), report._render_html(findings, cov)):
+        assert "(see scope limits)" in text and "every module ran" not in text
+    none = {"ssrf_probe": _probes(*["unknown"] * 5)}
+    assert "see scope limits" not in report._render_markdown(none, report.coverage(none))  # nothing to point at
+
+
+def test_clean_labels_name_their_limit():
+    findings = _everything()
+    assert report._module_label(findings["ssrf_probe"], "ssrf_probe") == "✅ OK (/api/pull only)"
+    assert report._module_label(findings["model_verify"], "model_verify") == "✅ OK (baseline + template keywords)"
+
+
+def test_ascii_report_has_no_non_ascii(tmp_path):
+    result = _scan_model_only()
+    assert not result.stdout.isascii()  # the control: without --ascii there is something to translate
+    with patch.object(model_verify, "_fetch_models", return_value=([_model()], None)), \
+            patch.object(model_verify, "_get_model_info", return_value={"template": "t"}), \
+            patch.object(cli, "_probe_reachable", return_value=None):
+        argv = ["--ascii", "scan"]
+        for module in ("infra", "ssrf", "agent", "harden"):
+            argv += ["--skip", module]
+        plain = CliRunner().invoke(cli.app, argv)
+    assert plain.exit_code == 0 and "OK (baseline + template keywords)" in plain.stdout
+    assert plain.stdout.isascii(), [c for c in plain.stdout if not c.isascii()]
+
+
+def test_ssrf_module_does_not_call_itself_read_only():
+    from ollama_scan.modules import ssrf_probe
+    text = ssrf_probe.__doc__ + ssrf_probe._probe_pull_endpoint.__doc__
+    assert "Read-Only" not in text and "non-destructive" not in text and "POST" in text
