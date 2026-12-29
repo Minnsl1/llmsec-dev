@@ -7,7 +7,7 @@
 
 ## 2026-12-28 — v1.2.5
 
-**Status:** not yet released. 780 tests passing on Windows (716 in v1.2.4); CI not run
+**Status:** v1.2.5 is live. PyPI upload 2026-12-28 23:31 CST (2026-12-29T05:31Z); GitHub Release 2026-12-29T05:44Z (https://github.com/Minnsl1/llmsec-dev/releases/tag/v1.2.5); tag `v1.2.5` at `e884cd4`. 780 tests passing on Windows (716 in v1.2.4); CI passed on `e884cd4`
 
 Theme: stop reading as clean what was not checked. No new features, no new network behaviour.
 
