@@ -57,6 +57,11 @@ The baseline is written by the scanner to `~/.ollama-scan/model-baselines.json`
 `CHANGED` result does not update it: after a legitimate update, delete that
 model's entry, or the whole file, to start a new baseline on the next scan.
 
+A baseline file that cannot be read is never treated as empty: those models read
+`BASELINE_UNREADABLE` and nothing is written (a baseline that cannot be saved
+reads `BASELINE_NOT_SAVED`), and coverage is `partial`. To repair it, fix the
+JSON or the bad entry, or delete the file, which trusts the current digests again.
+
 **Module 3 — SSRF Probe**
 Sends five internal-address payloads to `POST /api/pull` (loopback, the cloud
 metadata address `169.254.169.254` and an RFC1918 address, all on closed port 1)

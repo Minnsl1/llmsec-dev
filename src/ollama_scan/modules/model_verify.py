@@ -8,13 +8,17 @@ Checks:
   baseline is not updated, so delete the entry (or the file) to accept the change.
   Weight files are not read or hashed. A match is BASELINE_MATCH: unchanged since
   the first scan (trust on first use), not a registry or provenance check.
+  A baseline that exists but cannot be read is BASELINE_UNREADABLE and is never
+  rewritten; one that cannot be saved is BASELINE_NOT_SAVED. Neither is clean.
 - Chat template scanner: flags injection phrases in each model's template (read with
   POST /api/show). A model that cannot be read is NOT_ASSESSED, never clean.
 """
 from __future__ import annotations
 
 import json
+import os
 import requests
+import tempfile
 from pathlib import Path
 from rich.console import Console
 from rich.table import Table
@@ -24,6 +28,7 @@ from ollama_scan.modules import target
 console = Console()
 
 BASELINE_FILE = Path.home() / ".ollama-scan" / "model-baselines.json"
+BASELINE_SHOWN = "~/.ollama-scan/model-baselines.json"  # for messages: no expanded home directory
 
 INTEGRITY_NOTE = (
     "BASELINE_MATCH means the digest is unchanged since this scanner first saw the model; "
@@ -97,59 +102,90 @@ def _scan_chat_template(template: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+class BaselineUnreadable(Exception):
+    """The baseline file exists but cannot be trusted as a record of earlier scans."""
+
+
 def _load_baselines() -> dict:
-    """Load stored SHA256 baselines from disk."""
-    if BASELINE_FILE.exists():
-        try:
-            return json.loads(BASELINE_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-    return {}
+    """
+    Stored baselines, ``{}`` only when there is no file yet. Raises
+    ``BaselineUnreadable`` otherwise: an unreadable file read as empty would
+    report a replaced model as NEW and overwrite every other baseline.
+    """
+    try:
+        # utf-8-sig: a file repaired with a Windows editor may start with a BOM
+        data = json.loads(BASELINE_FILE.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    except OSError as e:
+        raise BaselineUnreadable(f"file could not be read ({type(e).__name__})") from e
+    except (ValueError, RecursionError) as e:
+        raise BaselineUnreadable("file is not valid JSON") from e
+    if not isinstance(data, dict):
+        raise BaselineUnreadable("file does not hold a JSON object")
+    return data
 
 
 def _save_baselines(baselines: dict) -> None:
-    """Persist SHA256 baselines to disk."""
-    BASELINE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    BASELINE_FILE.write_text(json.dumps(baselines, indent=2), encoding="utf-8")
+    """Persist baselines: write a temporary file beside the real one, then swap it in."""
+    path = Path(os.path.realpath(BASELINE_FILE))  # keep a symlinked baseline file a symlink
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with open(handle, "w", encoding="utf-8") as out:
+            json.dump(baselines, out, indent=2)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)  # already gone when the swap succeeded
 
 
 def _check_model_integrity(model: dict) -> dict:
     """
     Compare a model's digest against the stored baseline.
 
-    Returns a dict with keys: model, sha256, status
+    Returns a dict with keys: model, sha256, status (and reason when the
+    baseline could not be used).
     Status values:
       NEW      — first time seen; baseline stored
       BASELINE_MATCH — digest matches stored baseline
       CHANGED  — digest differs from stored baseline (supply-chain alert)
       NO_DIGEST — Ollama did not provide a digest for this model
+      BASELINE_UNREADABLE — the file or this model's entry cannot be read; nothing is written
+      BASELINE_NOT_SAVED — first time seen, but the baseline could not be stored
     """
     name = model.get("name", "unknown")
-    raw_digest = model.get("digest", "")
-
-    if not raw_digest:
-        return {"model": name, "sha256": "unavailable", "status": "NO_DIGEST"}
 
     # Normalize — Ollama prefixes digests with "sha256:"
-    sha256 = raw_digest.replace("sha256:", "").strip()
+    sha256 = (model.get("digest") or "").replace("sha256:", "").strip()
+    if not sha256:
+        return {"model": name, "sha256": "unavailable", "status": "NO_DIGEST"}
+    result = {"model": name, "sha256": sha256}
 
-    baselines = _load_baselines()
+    try:
+        baselines = _load_baselines()
+    except BaselineUnreadable as e:
+        return {**result, "status": "BASELINE_UNREADABLE", "reason": str(e)}
 
     if name not in baselines:
         baselines[name] = sha256
-        _save_baselines(baselines)
-        return {"model": name, "sha256": sha256, "status": "NEW"}
+        try:
+            _save_baselines(baselines)
+        except OSError as e:
+            return {**result, "status": "BASELINE_NOT_SAVED",
+                    "reason": f"file could not be written ({type(e).__name__})"}
+        return {**result, "status": "NEW"}
 
-    if baselines[name] == sha256:
-        return {"model": name, "sha256": sha256, "status": "BASELINE_MATCH"}
+    stored = baselines[name]
+    if not isinstance(stored, str) or not stored.strip():
+        return {**result, "status": "BASELINE_UNREADABLE", "reason": "stored entry is not a digest"}
+
+    if stored == sha256:
+        return {**result, "status": "BASELINE_MATCH"}
 
     # Digest changed: flag it. The stored baseline is left as it is (see the module docstring).
-    return {
-        "model": name,
-        "sha256": sha256,
-        "status": "CHANGED",
-        "previous_sha256": baselines[name],
-    }
+    return {**result, "status": "CHANGED", "previous_sha256": stored}
 
 
 def host_label(host: str) -> str:
@@ -237,12 +273,22 @@ def run(host: str, verbose: bool = False, headers: dict | None = None) -> dict:
         elif status_val == "CHANGED":
             status_cell = "[bold red]CHANGED ⚠[/bold red]"
         else:
-            status_cell = "[yellow]NO_DIGEST[/yellow]"
+            status_cell = f"[yellow]{status_val}[/yellow]"
 
         integrity_table.add_row(target.plain(name), inj_str, target.plain(sha256_short), status_cell)
 
     console.print(integrity_table)
     console.print(f"[dim]{INTEGRITY_NOTE}[/dim]")
+    seen = {r["status"] for r in sha256_results}
+    if "BASELINE_UNREADABLE" in seen:
+        console.print(
+            "[yellow]Baseline unreadable: those models were not compared and their baselines were not "
+            f"rewritten. Inspect, repair or delete {BASELINE_SHOWN} (deleting it trusts the current "
+            "digests again).[/yellow]", soft_wrap=True)
+    if "BASELINE_NOT_SAVED" in seen:
+        console.print(
+            f"[yellow]Baseline not saved: check that {BASELINE_SHOWN} and its directory are "
+            "writable.[/yellow]", soft_wrap=True)
 
     console.print(
         "[dim]Model CVE lookup: not applicable — Ollama models are not tracked in CVE databases; "

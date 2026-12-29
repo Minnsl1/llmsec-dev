@@ -197,6 +197,18 @@ def _guess_name(data) -> str | None:
     return None
 
 
+_INTEGRITY_GAPS = {
+    "BASELINE_UNREADABLE": "model baseline is unreadable; integrity not assessed for {n} model(s)",
+    "BASELINE_NOT_SAVED": "model baseline could not be saved for {n} model(s)",
+}
+
+
+def _integrity_gaps(results: list) -> list[str]:
+    """Why some models' digests were not checked or recorded."""
+    counts = {status: sum(r.get("status") == status for r in results) for status in _INTEGRITY_GAPS}
+    return [_INTEGRITY_GAPS[status].format(n=n) for status, n in counts.items() if n]
+
+
 def module_assessment(data, name: str | None = None) -> tuple[str, str]:
     """``(level, reason)`` — the one place that decides whether a module assessed the target."""
     name = name or _guess_name(data)
@@ -214,8 +226,12 @@ def module_assessment(data, name: str | None = None) -> tuple[str, str]:
         if _module_not_assessed(data):
             return "partial", "some checks could not run (e.g. CVE lookup needs a readable version)"
         return "full", ""
+    gaps = []
     if data.get("unreadable"):  # some models could not be read (all of them is NOT_ASSESSED above)
-        return "partial", data.get("reason") or "some models could not be read"
+        gaps.append(data.get("reason") or "some models could not be read")
+    gaps += _integrity_gaps(data.get("sha256_results") or [])
+    if gaps:
+        return "partial", "; ".join(gaps)
     if name == "ssrf_probe":
         probes = data.get("probes", [])
         if probes and not any(p.get("result") in ("ok", "VULNERABLE", "WARN") for p in probes):
@@ -453,6 +469,8 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
             "NEW": "#3498db",
             "CHANGED": "#e74c3c",
             "NO_DIGEST": "#95a5a6",
+            "BASELINE_UNREADABLE": "#f39c12",
+            "BASELINE_NOT_SAVED": "#f39c12",
         }.get(status, "#95a5a6")
         sha256_rows += (
             f"<tr>"
