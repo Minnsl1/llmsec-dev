@@ -18,6 +18,7 @@ from ollama_scan.modules.agent_audit import MAX_SCHEMA_DEPTH, TOO_DEEP, _extract
 
 # Real servers and the isolation fixture are shared with the v1.2.1 audit tests.
 from tests.test_v121_audit import _isolate, _json, _ollama, _reply, raw_server  # noqa: F401
+from tests.timing import assert_scales_linearly
 
 runner = CliRunner()
 
@@ -155,20 +156,13 @@ SHAPES = {
 }
 
 
-def _best_time(text, runs=3):
-    best = float("inf")
-    for _ in range(runs):
-        start = time.perf_counter()
-        _extract_tool_names(text, [])
-        best = min(best, time.perf_counter() - start)
-    return best
+def _extract(text):
+    _extract_tool_names(text, [])
 
 
 @pytest.mark.parametrize("shape", list(SHAPES))
 def test_extraction_time_grows_linearly_with_text_size(shape):
-    small, large = _best_time(SHAPES[shape](60_000)), _best_time(SHAPES[shape](240_000))
-    # 4x the text: linear is about 4x, quadratic about 16x. The floor keeps timer noise out.
-    assert large < 9 * max(small, 0.01), (small, large)
+    assert_scales_linearly(_extract, SHAPES[shape], shape)
 
 
 def test_text_over_the_size_cap_is_not_assessed_and_never_truncated_silently():
@@ -425,8 +419,7 @@ def test_text_with_stray_quotes_but_no_tool_stays_clean(text):
 
 def test_loose_pass_adds_no_time_to_the_hostile_shapes():
     for shape in ("name-no-parameters", "objects-with-name", "unterminated-strings", "open-braces"):
-        small, large = _best_time(SHAPES[shape](60_000)), _best_time(SHAPES[shape](240_000))
-        assert large < 9 * max(small, 0.01), (shape, small, large)
+        assert_scales_linearly(_extract, SHAPES[shape], shape)
 
 
 # ---------------------------------------------------------------------------
