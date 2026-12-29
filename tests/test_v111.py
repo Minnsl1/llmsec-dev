@@ -562,7 +562,7 @@ def test_owasp_omitted_on_clean_protected_scan(capsys):
     report.render(PROTECTED_CLEAN, fmt="markdown", meta={})
     out = capsys.readouterr().out
     assert UNAUTH_TEXT not in out and "Plaintext HTTP exposes" not in out
-    # LLM03 stays after a clean agent audit, as a scope statement rather than a finding (v1.2.4)
+    # LLM03 stays after a clean agent audit, as a scope statement rather than a finding
     assert "Excessive Agency (assessed within Ollama-visible scope only)" in out
     assert "Agents with unrestricted tool access" not in out
 

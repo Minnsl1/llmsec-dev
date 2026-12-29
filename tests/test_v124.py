@@ -1,4 +1,4 @@
-"""v1.2.4: findings from the live-scan audit."""
+"""Findings from the live-scan audit (brief #13)."""
 import json
 from unittest.mock import MagicMock, patch
 
