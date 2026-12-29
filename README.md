@@ -57,10 +57,11 @@ The baseline is written by the scanner to `~/.ollama-scan/model-baselines.json`
 `CHANGED` result does not update it: after a legitimate update, delete that
 model's entry, or the whole file, to start a new baseline on the next scan.
 
-A baseline file that cannot be read is never treated as empty: those models read
-`BASELINE_UNREADABLE` and nothing is written (a baseline that cannot be saved
-reads `BASELINE_NOT_SAVED`), and coverage is `partial`. To repair it, fix the
-JSON or the bad entry, or delete the file, which trusts the current digests again.
+A baseline file that cannot be read is never treated as empty or modified: models
+read `BASELINE_UNREADABLE` (as does a single model whose entry is not a digest),
+a baseline that cannot be saved reads `BASELINE_NOT_SAVED`, and coverage is
+`partial`. To repair it, fix the JSON or the entry, or delete the file, which
+trusts the current digests again.
 
 A model for which Ollama reports no digest (`NO_DIGEST`) was not checked, so the
 module reads *Partially assessed* rather than OK.
