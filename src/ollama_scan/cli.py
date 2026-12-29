@@ -165,6 +165,8 @@ def scan(
     fail_on = _validate_fail_on(fail_on)
     host = _check_host(host)
     headers = _resolve_headers(host, header, bearer_token, bearer_token_env, allow_insecure_token)
+    if report_file and output != "html":
+        typer.echo("--report-file applies to --output html only; ignored", err=True)
 
     results = {}
 

@@ -308,3 +308,30 @@ def test_skipped_negative_control_is_in_the_detail(control, mentioned):
     assert result["negative_control"] == control
     assert result["auth_enforced_verified"] is True and result["status"] == "ok"
     assert result["detail"].endswith("; bogus-token control could not run") is mentioned
+
+
+# ---------------------------------------------------------------------------
+# P3-A: --report-file without html says it was ignored
+# ---------------------------------------------------------------------------
+
+IGNORED = "--report-file applies to --output html only; ignored"
+
+
+@pytest.mark.parametrize("fmt", ["json", "markdown"])
+def test_report_file_is_announced_as_ignored_on_stderr(tmp_path, fmt):
+    target_file = tmp_path / "out.txt"
+    result = _scan_model_only("-o", fmt, "--report-file", str(target_file))
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.stderr.count(IGNORED) == 1 and IGNORED not in result.stdout
+    assert not target_file.exists()
+    if fmt == "json":
+        json.loads(result.stdout)
+    else:
+        assert result.stdout.startswith("# ") and not any("\u2500" <= c <= "\u257f" for c in result.stdout)
+
+
+def test_no_warning_without_report_file_or_with_html(tmp_path):
+    assert IGNORED not in _scan_model_only("-o", "json").stderr
+    out = tmp_path / "r.html"
+    assert IGNORED not in _scan_model_only("-o", "html", "--report-file", str(out)).output
+    assert out.exists()
