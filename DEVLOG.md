@@ -7,7 +7,7 @@
 
 ## 2026-12-28 — v1.2.5
 
-**Status:** not yet released. 779 tests passing on Windows (716 in v1.2.4); CI not run
+**Status:** not yet released. 780 tests passing on Windows (716 in v1.2.4); CI not run
 
 Theme: stop reading as clean what was not checked. No new features, no new network behaviour.
 
