@@ -28,7 +28,7 @@ Theme: stop reading as clean what was not checked. No new features, no new netwo
 **Known gaps**
 - An unassessed integrity check does not raise severity or add an LLM04 entry to the OWASP section: with the default `--fail-on`, a scan with an unreadable baseline still exits 0. Only coverage (and `--require-full-coverage`) shows it
 - The rewritten baseline file is readable by its owner only on POSIX (mode 0600), where it previously followed the umask
-- The growth-ratio test only bites when the large sample exceeds about 1.3 s; the 2.0 s ceiling is what catches a regression in practice
+- The growth-ratio test only bites when the large sample exceeds about 0.64 s; the 2.0 s ceiling is what catches a regression in practice
 - Port-check timeouts count as closed
 - `--report-file` still writes HTML only
 - SSRF probes only `POST /api/pull`
