@@ -172,7 +172,7 @@ def _check_model_integrity(model: dict) -> dict:
         baselines[name] = sha256
         try:
             _save_baselines(baselines)
-        except OSError as e:
+        except (OSError, RecursionError) as e:  # RecursionError: an existing entry nested too deeply to rewrite
             return {**result, "status": "BASELINE_NOT_SAVED",
                     "reason": f"file could not be written ({type(e).__name__})"}
         return {**result, "status": "NEW"}

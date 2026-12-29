@@ -367,3 +367,13 @@ def test_html_probe_table_shows_missing_values_as_a_dash_and_is_absent_without_p
              "status_code": None, "server_header": None, "response_body": None}
     assert "<td>—</td><td>—</td><td>—</td>" in report._render_html({"ssrf_probe": {"probes": [probe]}})
     assert "SSRF Probes" not in report._render_html({"ssrf_probe": {"probes": []}})
+
+
+@pytest.mark.parametrize("depth", [1_200, 5_000, 60_000])
+def test_a_deeply_nested_entry_is_never_a_traceback(baseline, depth):
+    content = '{"bad": ' + "[" * depth + "]" * depth + "}"
+    baseline.write_text(content, encoding="utf-8")
+    result = _verify(_model("fresh"))
+    assert _statuses(result)["fresh"] in ("BASELINE_NOT_SAVED", "BASELINE_UNREADABLE")
+    assert baseline.read_text(encoding="utf-8") == content
+    assert [p.name for p in baseline.parent.iterdir()] == [baseline.name]
