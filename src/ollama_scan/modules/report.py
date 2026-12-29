@@ -198,6 +198,7 @@ def _guess_name(data) -> str | None:
 
 
 _INTEGRITY_GAPS = {
+    "NO_DIGEST": "{n} model(s) report no digest; integrity not checked for them",
     "BASELINE_UNREADABLE": "model baseline is unreadable; integrity not assessed for {n} model(s)",
     "BASELINE_NOT_SAVED": "model baseline could not be saved for {n} model(s)",
 }

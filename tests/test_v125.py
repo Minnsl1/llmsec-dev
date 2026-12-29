@@ -160,3 +160,37 @@ def test_html_colours_the_new_statuses_as_warnings(status):
     page = report._render_html(
         {"model_verify": {"models": ["m"], "findings": [], "sha256_results": [{"model": "m", "status": status}]}})
     assert f"color:#f39c12;font-weight:bold'>{status}<" in page
+
+
+# ---------------------------------------------------------------------------
+# P1-B: a model with no digest was not checked
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("digest", ["", None, "sha256:"])
+def test_a_model_without_a_digest_is_not_ok(baseline, digest):
+    result = _verify({"name": "bare", "digest": digest}, _model("good"))
+    assert _statuses(result) == {"bare": "NO_DIGEST", "good": "NEW"}
+    assert report.module_assessment(result, "model_verify") == (
+        "partial", "1 model(s) report no digest; integrity not checked for them")
+    assert report._module_label(result, "model_verify") == "◐ Partially assessed"
+    assert report.coverage({"model_verify": result})["coverage"] == "partial"
+    assert report._extract_compliance_findings({"model_verify": result})["template_injection"] == "PASS"
+    assert "bare" not in json.loads(baseline.read_text(encoding="utf-8"))
+
+
+def test_no_digest_and_unreadable_template_give_both_reasons():
+    data = {"models": ["a", "b"], "unreadable": {"a": "x"}, "reason": "could not read 1 of 2 model(s)",
+            "findings": [], "sha256_results": [{"model": "a", "status": "NO_DIGEST"},
+                                               {"model": "b", "status": "NEW"}]}
+    level, why = report.module_assessment(data, "model_verify")
+    assert level == "partial"
+    assert "could not read 1 of 2 model(s)" in why and "report no digest" in why
+
+
+def test_scan_with_a_digestless_model_exits_3_under_full_coverage():
+    result = _scan_model_only("--require-full-coverage", "-o", "json", models=[_model(digest=""), _model("good")])
+    assert result.exit_code == 3, (result.output, result.exception)
+    doc = json.loads(result.stdout)
+    assert doc["module_status"]["model_verify"]["assessment"] == "partial"
+    assert _statuses(doc["model_verify"])["good"] == "NEW"

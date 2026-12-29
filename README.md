@@ -62,6 +62,9 @@ A baseline file that cannot be read is never treated as empty: those models read
 reads `BASELINE_NOT_SAVED`), and coverage is `partial`. To repair it, fix the
 JSON or the bad entry, or delete the file, which trusts the current digests again.
 
+A model for which Ollama reports no digest (`NO_DIGEST`) was not checked, so the
+module reads *Partially assessed* rather than OK.
+
 **Module 3 — SSRF Probe**
 Sends five internal-address payloads to `POST /api/pull` (loopback, the cloud
 metadata address `169.254.169.254` and an RFC1918 address, all on closed port 1)
