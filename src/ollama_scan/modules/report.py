@@ -518,6 +518,20 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
         </table>
         """
 
+    probe_rows = ""
+    for p in findings.get("ssrf_probe", {}).get("probes") or []:
+        cells = (p.get(k) for k in ("endpoint", "payload", "result", "status_code", "server_header", "response_body"))
+        probe_rows += "<tr>" + "".join(f"<td>{'—' if c is None else esc(c)}</td>" for c in cells) + "</tr>\n"
+    probe_section = ""
+    if probe_rows:
+        probe_section = f"""
+        <h2>SSRF Probes</h2>
+        <table>
+          <thead><tr><th>Endpoint</th><th>Payload</th><th>Result</th><th>HTTP</th><th>Server header</th><th>Response body</th></tr></thead>
+          <tbody>{probe_rows}</tbody>
+        </table>
+        """
+
     advisory_rows = "".join(
         f"<tr><td><a href=\"{html.escape(a.get('url', ''))}\">{html.escape(a['id'])}</a></td>"
         f"<td>{esc(a['status'])}</td><td>{esc(', '.join(a.get('aliases') or []))}</td>"
@@ -574,6 +588,7 @@ def _render_html(findings: dict, cov: dict | None = None) -> str:
   </table>
 
   {sha256_section}
+  {probe_section}
   {advisory_section}
 
   <h2>OWASP LLM Top 10 2026 Mapping</h2>

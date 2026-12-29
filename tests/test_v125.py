@@ -1,4 +1,5 @@
 """v1.2.5: nothing that was not checked reads as clean."""
+import html
 import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -7,7 +8,8 @@ import pytest
 from typer.testing import CliRunner
 
 from ollama_scan import cli
-from ollama_scan.modules import infra_scan, model_verify, report
+from ollama_scan.modules import infra_scan, model_verify, report, target
+from tests.test_v121 import HOSTILE_HEADERS
 
 DIGEST_A, DIGEST_B = "a" * 64, "b" * 64
 
@@ -335,3 +337,33 @@ def test_no_warning_without_report_file_or_with_html(tmp_path):
     out = tmp_path / "r.html"
     assert IGNORED not in _scan_model_only("-o", "html", "--report-file", str(out)).output
     assert out.exists()
+
+
+# ---------------------------------------------------------------------------
+# P3-B: the HTML report lists the SSRF probes, with target text escaped
+# ---------------------------------------------------------------------------
+
+HTML_HOSTILE = [*HOSTILE_HEADERS, "<script>alert(1)</script>", "\"'><img src=x>"]
+
+
+@pytest.mark.parametrize("hostile", HTML_HOSTILE)
+def test_html_probe_table_escapes_target_text(tmp_path, hostile):
+    probe = {"endpoint": "POST /api/pull", "payload": "http://127.0.0.1:1/nonexistent", "result": "ok",
+             "status_code": 400, "server_header": hostile, "response_body": hostile}
+    out = tmp_path / "r.html"
+    report.render({"ssrf_probe": {"probes": [probe]}}, fmt="html", report_file=str(out), meta={})
+    page = out.read_text(encoding="utf-8")
+    assert "<h2>SSRF Probes</h2>" in page
+    for heading in ("Endpoint", "Payload", "Result", "HTTP", "Server header", "Response body"):
+        assert f"<th>{heading}</th>" in page
+    assert "<td>http://127.0.0.1:1/nonexistent</td>" in page and "<td>400</td>" in page
+    assert "<script" not in page and "<img" not in page
+    assert "\x1b" not in page and "\x07" not in page
+    assert page.count(f"<td>{html.escape(target.clean(hostile))}</td>") == 2
+
+
+def test_html_probe_table_shows_missing_values_as_a_dash_and_is_absent_without_probes():
+    probe = {"endpoint": "POST /api/pull", "payload": "p", "result": "WARN",
+             "status_code": None, "server_header": None, "response_body": None}
+    assert "<td>—</td><td>—</td><td>—</td>" in report._render_html({"ssrf_probe": {"probes": [probe]}})
+    assert "SSRF Probes" not in report._render_html({"ssrf_probe": {"probes": []}})
