@@ -8,8 +8,8 @@ import pytest
 from typer.testing import CliRunner
 
 from ollama_scan import cli
-from ollama_scan.modules import infra_scan, model_verify, report, target
-from tests.test_v121 import HOSTILE_HEADERS
+from ollama_scan.modules import advisories, infra_scan, model_verify, report, target
+from tests.test_v121 import HOSTILE_HEADERS, ollama, serve  # noqa: F401
 
 DIGEST_A, DIGEST_B = "a" * 64, "b" * 64
 
@@ -377,3 +377,29 @@ def test_a_deeply_nested_entry_is_never_a_traceback(baseline, depth):
     assert _statuses(result)["fresh"] in ("BASELINE_NOT_SAVED", "BASELINE_UNREADABLE")
     assert baseline.read_text(encoding="utf-8") == content
     assert [p.name for p in baseline.parent.iterdir()] == [baseline.name]
+
+
+def test_an_unreadable_baseline_alone_turns_a_full_scan_into_exit_3(baseline, serve, monkeypatch):
+    """Every module runs, so exit 3 can only come from the baseline, unlike the module-skipping scans above."""
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "OLLAMA_SCAN_BEARER_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    host, _ = serve(ollama())
+
+    def full_scan():
+        with patch.object(target, "classify_scope", return_value={"scope": "loopback_only", "evidence": "test"}), \
+                patch.object(infra_scan, "_check_port_exposure", return_value=[]), \
+                patch.object(advisories, "lookup", return_value=[]):  # no OSV request
+            result = CliRunner().invoke(
+                cli.app, ["scan", "--host", host, "--fail-on", "never", "--require-full-coverage", "-o", "json"])
+        return result, json.loads(result.stdout)
+
+    result, doc = full_scan()  # the control: with a readable baseline nothing else is partial
+    assert (result.exit_code, doc["coverage"]) == (0, "full"), doc["coverage_reasons"]
+
+    baseline.write_bytes(b"{not json")
+    result, doc = full_scan()
+    assert result.exit_code == 3, (result.output, result.exception)
+    assert doc["coverage_reasons"] == [
+        "model_verify: partially assessed (model baseline is unreadable; integrity not assessed for 1 model(s))"]
+    assert baseline.read_bytes() == b"{not json"
