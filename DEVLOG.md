@@ -5,6 +5,44 @@
 
 ---
 
+## 2026-12-28 — v1.2.5
+
+**Status:** not yet released. 779 tests passing on Windows (716 in v1.2.4); CI not run
+
+Theme: stop reading as clean what was not checked. No new features, no new network behaviour.
+
+**Changed**
+- A baseline file that exists but cannot be read (invalid JSON, not an object, OS error) was read as empty: a replaced model showed `NEW` instead of `CHANGED`, and the file was overwritten, losing every stored baseline. It is now `BASELINE_UNREADABLE` and the file is not touched. A single bad entry affects only its model
+- Baselines are saved atomically. A failed save is `BASELINE_NOT_SAVED`; before, an unwritable file ended the run with a traceback and exit 1
+- A model with no digest (`NO_DIGEST`) makes model integrity partially assessed; it read `OK`
+- SSRF is partially assessed when only some probes gave a usable answer; it read `OK` while the compliance section said `NOT_ASSESSED`
+- **Exit codes:** each of the three cases above (no digest, unreadable or unsaved baseline, mixed SSRF answers) now makes coverage `partial`, so `--require-full-coverage` exits 3 where it could exit 0
+- Markdown and HTML say what `Coverage: full` does not mean. SSRF and model integrity have scope limits (`coverage_notes`, `module_status.<module>.scope_limit`) and their clean labels name them. JSON keys and `coverage` values are unchanged
+- The auth detail says when the bogus-token control could not run (`auth_enforced_verified` and `status` unchanged)
+- `--report-file` with markdown or JSON output prints a warning on stderr instead of being silently ignored
+- The HTML report has the SSRF probe table
+- The SSRF probe no longer describes itself as read-only: it sends a POST
+- README: Python 3.14 requirement, what coverage means, the new baseline statuses
+- Tests: the linear-time guard uses a ceiling, a wider size span and one re-measure, after a false failure on a shared runner
+
+**Known gaps**
+- An unassessed integrity check does not raise severity or add an LLM04 entry to the OWASP section: with the default `--fail-on`, a scan with an unreadable baseline still exits 0. Only coverage (and `--require-full-coverage`) shows it
+- The rewritten baseline file is readable by its owner only on POSIX (mode 0600), where it previously followed the umask
+- The growth-ratio test only bites when the large sample exceeds about 1.3 s; the 2.0 s ceiling is what catches a regression in practice
+- Port-check timeouts count as closed
+- `--report-file` still writes HTML only
+- SSRF probes only `POST /api/pull`
+- `server_header` and `response_body` can be imitated by a proxy
+- Agent audit residual gaps from v1.2.3 (stray quote plus unbalanced brace in one definition; an object with `name` and `parameters` read as a tool), not re-verified for this release
+- `requires-python` stays `>=3.14`, so `pip install` on 3.10-3.13 fails
+
+**Not changed**
+- Endpoints, payloads and third-party requests (OSV only, `--offline` honoured); dependencies
+- A changed digest is still `CHANGED` / CRITICAL and does not update the baseline
+- `template_injection` compliance mapping
+
+---
+
 ## 2026-12-26 — v1.2.4
 
 **Status:** ✅ v1.2.4 is live on PyPI, tagged `v1.2.4` at `b5992f0`, 716 tests passing. [GitHub Release](https://github.com/Minnsl1/llmsec-dev/releases/tag/v1.2.4) published 2026-12-28 20:51 CST (2026-12-29T02:51Z)
