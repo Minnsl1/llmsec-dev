@@ -75,7 +75,8 @@ proxy can imitate either, so they do not prove who answered. Only an Ollama-shap
 JSON error counts as evidence (a real Ollama answers `400 {"error": "invalid
 model name"}`); an HTML page, empty body or other non-Ollama answer is
 inconclusive. Reported as **Not assessed** (never PASS) when the target
-challenges the request or no probe gave a usable answer.
+challenges the request or no probe gave a usable answer, and as *Partially
+assessed* when only some probes did.
 
 **Module 4 — Agent Audit**
 Requires at least one model active via `ollama run`. Calls `/api/show` per

@@ -194,3 +194,32 @@ def test_scan_with_a_digestless_model_exits_3_under_full_coverage():
     doc = json.loads(result.stdout)
     assert doc["module_status"]["model_verify"]["assessment"] == "partial"
     assert _statuses(doc["model_verify"])["good"] == "NEW"
+
+
+# ---------------------------------------------------------------------------
+# P2-A: SSRF is fully assessed only when every probe gave a usable answer
+# ---------------------------------------------------------------------------
+
+
+def _probes(*results):
+    return {"probes": [{"payload": f"p{i}", "result": r} for i, r in enumerate(results)]}
+
+
+@pytest.mark.parametrize("bad", ["unknown", "unreachable", "error", "NOT_ASSESSED"])
+def test_mixed_ssrf_answers_are_partial(bad):
+    data = _probes("ok", bad, bad, bad, bad)
+    assert report.module_assessment(data, "ssrf_probe") == ("partial", "4 of 5 SSRF probes gave no usable answer")
+    assert report.coverage({"ssrf_probe": data})["coverage"] == "partial"
+    assert report._extract_compliance_findings({"ssrf_probe": data})["ssrf"] == "NOT_ASSESSED"
+    expected = "⚠ Issues Found" if bad == "error" else "◐ Partially assessed"
+    assert report._module_label(data, "ssrf_probe") == expected
+
+
+@pytest.mark.parametrize("results, level", [
+    (["ok"] * 5, "full"),
+    (["ok", "ok", "WARN", "VULNERABLE", "ok"], "full"),
+    (["VULNERABLE", "unknown"], "partial"),
+    (["unknown", "unreachable", "error", "unknown", "unknown"], "none"),
+])
+def test_ssrf_assessment_levels(results, level):
+    assert report.module_assessment(_probes(*results), "ssrf_probe")[0] == level

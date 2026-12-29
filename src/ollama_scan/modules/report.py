@@ -235,8 +235,11 @@ def module_assessment(data, name: str | None = None) -> tuple[str, str]:
         return "partial", "; ".join(gaps)
     if name == "ssrf_probe":
         probes = data.get("probes", [])
-        if probes and not any(p.get("result") in ("ok", "VULNERABLE", "WARN") for p in probes):
+        unusable = sum(p.get("result") not in ("ok", "VULNERABLE", "WARN") for p in probes)
+        if probes and unusable == len(probes):
             return "none", "no probe produced a usable result"
+        if unusable:
+            return "partial", f"{unusable} of {len(probes)} SSRF probes gave no usable answer"
     if _module_not_assessed(data):
         return "none", _DEFAULT_NONE_REASON
     return "full", ""
