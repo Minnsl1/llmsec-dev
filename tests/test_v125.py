@@ -1,13 +1,13 @@
 """v1.2.5: nothing that was not checked reads as clean."""
 import json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from typer.testing import CliRunner
 
 from ollama_scan import cli
-from ollama_scan.modules import model_verify, report
+from ollama_scan.modules import infra_scan, model_verify, report
 
 DIGEST_A, DIGEST_B = "a" * 64, "b" * 64
 
@@ -292,3 +292,19 @@ def test_ssrf_module_does_not_call_itself_read_only():
     from ollama_scan.modules import ssrf_probe
     text = ssrf_probe.__doc__ + ssrf_probe._probe_pull_endpoint.__doc__
     assert "Read-Only" not in text and "non-destructive" not in text and "POST" in text
+
+
+# ---------------------------------------------------------------------------
+# P2-C: a skipped bogus-token control is mentioned
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("control, mentioned", [("skipped", True), ("passed", False)])
+def test_skipped_negative_control_is_in_the_detail(control, mentioned):
+    anon = MagicMock(status_code=401, headers={})
+    with patch.object(infra_scan, "_get_tags", return_value=MagicMock(status_code=200)), \
+            patch.object(infra_scan, "_negative_control", return_value=control):
+        result = infra_scan._challenged_result("http://x", anon, {"Authorization": "Bearer t"})
+    assert result["negative_control"] == control
+    assert result["auth_enforced_verified"] is True and result["status"] == "ok"
+    assert result["detail"].endswith("; bogus-token control could not run") is mentioned

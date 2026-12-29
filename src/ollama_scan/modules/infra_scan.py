@@ -173,6 +173,8 @@ def _challenged_result(host: str, anon_response, headers: dict | None) -> dict:
         return result
     if any(k.lower() == "authorization" for k in headers):
         result["negative_control"] = _negative_control(host)
+        if result["negative_control"] == "skipped":
+            result["detail"] += "; bogus-token control could not run"
         if result["negative_control"] == "failed":
             result["status"] = "WARN"
             result["finding"] = "auth_accepts_bogus_token"
